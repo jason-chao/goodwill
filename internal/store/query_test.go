@@ -1,7 +1,9 @@
 package store
 
 import (
+	"bytes"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -282,6 +284,54 @@ func TestBackupAndReopen(t *testing.T) {
 	}
 	if v, _ := copyDB.SchemaVersion(); v != 1 {
 		t.Errorf("schema version %d, want 1", v)
+	}
+}
+
+func TestBackupLeavesOutSalts(t *testing.T) {
+	st, site := seed(t)
+	value := []byte("a-salt-that-must-not-be-copied!!")
+	if err := st.ReplaceSalt(site, &Salt{Value: value, Interval: "day", Period: "day:2026-01-02"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "copy.db")
+	// What an interrupted backup leaves behind must not get in the way.
+	if err := os.WriteFile(dest+".partial", []byte("unfinished"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Backup(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+
+	// Look at the raw bytes: a deleted row can linger in a database file.
+	raw, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, value) {
+		t.Error("the backup contains the salt")
+	}
+	if files, _ := os.ReadDir(dir); len(files) != 1 {
+		t.Errorf("backup left other files behind: %v", files)
+	}
+	if kept, err := st.GetSalt(site); err != nil || kept == nil || !bytes.Equal(kept.Value, value) {
+		t.Errorf("the running database lost its salt: %+v, %v", kept, err)
+	}
+	if err := st.Backup(t.Context(), dest); err == nil {
+		t.Error("an existing file was overwritten")
+	}
+
+	// A server started from the copy can make a new salt.
+	copyDB, err := Open(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copyDB.Close()
+	if salt, err := copyDB.GetSalt(site); err != nil || salt != nil {
+		t.Errorf("salt in the copy: %+v, %v", salt, err)
+	}
+	if err := copyDB.ReplaceSalt(site, &Salt{Value: []byte("new"), Interval: "day", Period: "day:2026-01-02"}); err != nil {
+		t.Error(err)
 	}
 }
 

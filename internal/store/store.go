@@ -157,10 +157,44 @@ func (s *Store) SchemaVersion() (int, error) {
 	return v, err
 }
 
-// Backup writes a consistent copy of the database to dest.
+// Backup writes a consistent copy of the database to dest, without the salts:
+// a copy that kept them would let old visitor hashes be recomputed long after
+// the salt was replaced here. A server started from the copy makes new ones.
+//
+// The copy is prepared under a temporary name, so that a file called dest is
+// always complete and free of salts.
 func (s *Store) Backup(ctx context.Context, dest string) error {
-	_, err := s.w.ExecContext(ctx, `vacuum into ?`, dest)
-	return err
+	if _, err := os.Stat(dest); err == nil {
+		return fmt.Errorf("%s already exists", dest)
+	}
+	partial := dest + ".partial"
+	// Left behind if an earlier backup was interrupted.
+	if err := os.Remove(partial); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	defer os.Remove(partial)
+	if _, err := s.w.ExecContext(ctx, `vacuum into ?`, partial); err != nil {
+		return err
+	}
+	if err := removeSalts(ctx, partial); err != nil {
+		return fmt.Errorf("remove salts from the copy: %w", err)
+	}
+	return os.Rename(partial, dest)
+}
+
+// removeSalts deletes the salts from the database file at path, overwriting
+// the space they took up. The rollback journal stays in memory so that it
+// does not leave them in a second file.
+func removeSalts(ctx context.Context, path string) error {
+	q := url.Values{}
+	q.Add("_pragma", "journal_mode(MEMORY)")
+	q.Add("_pragma", "secure_delete(1)")
+	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `delete from salts`)
+	return errors.Join(err, db.Close())
 }
 
 // GetKV returns a stored value, or nil if the key is absent.

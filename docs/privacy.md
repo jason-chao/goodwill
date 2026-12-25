@@ -44,6 +44,7 @@ Two events with the same hash are treated as the same visitor. What makes this p
 - It is 32 random bytes, generated on the server, different for every site.
 - It is **replaced at the end of each interval**: every day at midnight in the site's timezone, by default.
 - The old salt is **overwritten, not archived.** Once it is gone, nobody, including you, can recompute an old hash from an address, or tell whether a hash from Tuesday and one from Wednesday are the same person.
+- It is **left out of backups** made with `goodwill backup`.
 
 Within one interval the hash is a pseudonym: stable, and in principle someone holding both the database and the current salt could test a guessed address against it. After the interval ends, that is no longer possible.
 

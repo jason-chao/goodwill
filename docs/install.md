@@ -117,7 +117,9 @@ Things that differ from running the binary directly:
 goodwill backup /path/to/backups/goodwill-$(date +%F).db
 ```
 
-This writes a consistent copy while the server keeps running. Copy the result somewhere else. To restore, stop the server, put the copy in place of the database file, and start it again.
+This writes a consistent copy while the server keeps running. Copy the result somewhere else. To restore, stop the server, delete `goodwill.db-wal` and `goodwill.db-shm` if they are there, put the copy in place of the database file, and start it again.
+
+The copy leaves out the [salts](privacy.md#how-visitors-are-counted), so that keeping backups does not keep old visitor hashes linkable. A restored server makes new ones, which means that visitors already seen in the current interval are counted once more. Copying `goodwill.db` yourself, or taking a snapshot of the whole disk, does include the current salts.
 
 ## Upgrading
 
