@@ -36,9 +36,9 @@ export function page(opts: {
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
 <title>${opts.title} · goodwill</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/app.css?v=${opts.config.version}">
 <script src="/static/vendor/htmx.min.js" defer></script>
-<script src="/static/app.js" defer></script>
+<script src="/static/app.js?v=${opts.config.version}" defer></script>
 </head>
 <body>
 ${opts.bleed ? "" : html`<header class="top wrap">

@@ -85,7 +85,7 @@ describe("dashboard pages", () => {
     // The location credit belongs beside location data, not on every page.
     expect(page).not.toContain("Geo credit");
     // The layout: who is signed in, a way to the settings, and a sign-out form that carries the session's token.
-    has(page, 'href="/static/app.css"', 'src="/static/app.js"', 'src="/static/vendor/htmx.min.js"', "<span>goodwill test</span>",
+    has(page, 'href="/static/app.css?v=test"', 'src="/static/app.js"', 'src="/static/vendor/htmx.min.js"', "<span>goodwill test</span>",
       '<form method="post" action="/signout"><input type="hidden" name="csrf" value="token-123">', '<a href="/settings">Settings</a>',
       '<span class="who">admin &lt;a&gt;</span>', "<span>Signed in as admin &lt;a&gt;</span>");
     // Nothing is loaded that the content policy would refuse: no script in the page itself, no chart library.
@@ -242,7 +242,7 @@ describe("dashboard pages", () => {
     has(await part("/sites/1/event?name=nothing&period=today"), "This event was sent without properties in this period.");
     // The address of an event's properties, opened directly, is a whole page in the same dress.
     page = await body("/sites/1/event?name=signup&period=today");
-    has(page, "<!doctype html>", 'href="/static/app.css"', "<title>Demo &lt;site&gt; · Event properties · goodwill</title>", '<section class="panel solo" id="p-props" aria-label="Event properties">',
+    has(page, "<!doctype html>", 'href="/static/app.css?v=test"', "<title>Demo &lt;site&gt; · Event properties · goodwill</title>", '<section class="panel solo" id="p-props" aria-label="Event properties">',
       "Sent with “signup”.", '<b class="num">3</b><span>Total</span>', 'href="/sites/1?event=signup&amp;period=today">Back to the overview</a>', '<a href="/sites/1" aria-current="page">Overview</a>');
     // On the overview, asking for an event puts its properties in the page and marks its button.
     page = await body("/sites/1?period=today&event=signup");
