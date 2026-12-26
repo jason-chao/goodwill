@@ -13,6 +13,18 @@ import {
 
 export type Markup = HtmlEscapedString | Promise<HtmlEscapedString>;
 
+/** Light or dark can be chosen in the footer and is remembered by the browser; "auto" follows the system. */
+export const THEMES = ["auto", "light", "dark"] as const;
+export const THEME_COOKIE = "gw_theme";
+
+/** A page as page() made it, in the theme the person chose. page() itself always writes "auto". */
+export function themed(document: string, theme: string | undefined): string {
+  if (theme !== "light" && theme !== "dark") return document;
+  return document.replace('<html lang="en">', `<html lang="en" data-theme="${theme}">`)
+    .replace('value="auto" aria-pressed="true"', 'value="auto" aria-pressed="false"')
+    .replace(`value="${theme}" aria-pressed="false"`, `value="${theme}" aria-pressed="true"`);
+}
+
 /** The outer layout of every page: the head, the top bar and the footer around body. */
 export function page(opts: {
   title: string;
@@ -55,7 +67,9 @@ ${opts.bleed ? opts.body : html`<div class="wrap">
 ${opts.body}
 </div>`}
 </main>
-<footer class="foot wrap"><div><span>goodwill ${opts.config.version}</span>${user ? html`<span>Signed in as ${user.name}</span>` : ""}</div></footer>
+<footer class="foot wrap"><div><span>goodwill ${opts.config.version}</span>
+<form class="themes" method="post" action="/theme"><span id="theme-label">Theme</span><span class="pivot" role="group" aria-labelledby="theme-label">${THEMES.map((t) => html`<button type="submit" name="theme" value="${t}" aria-pressed="${t === "auto" ? "true" : "false"}">${t[0]!.toUpperCase() + t.slice(1)}</button>`)}</span></form>
+${user ? html`<span>Signed in as ${user.name}</span>` : ""}</div></footer>
 </body>
 </html>
 `;

@@ -376,7 +376,9 @@ describe("dashboard pages", () => {
   it("offers the layout to other pages", async () => {
     const out = String(await page({ title: "Sign <in>", config: baseConfig, body: html`<p>${"a & b"}</p>` }));
     has(out, "<!doctype html>", "<title>Sign &lt;in&gt; · goodwill</title>", "<p>a &amp; b</p>", '<a class="brand" href="/"><i></i>goodwill</a>', '<main>\n<div class="wrap">');
-    expect(out).not.toContain("<form");
+    // Without anyone signed in the only form is the footer's choice of theme.
+    expect(out.match(/<form /g)).toEqual(['<form ']);
+    has(out, '<form class="themes" method="post" action="/theme">');
     expect(out).not.toContain("Signed in as");
     // A body that is still being put together is waited for.
     const later = String(await page({ title: "t", config: baseConfig, body: Promise.resolve(html`<p>later</p>`) }));

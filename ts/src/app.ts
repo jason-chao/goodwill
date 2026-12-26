@@ -1,6 +1,7 @@
 // The whole program, for whichever host runs it: the public endpoints that receive events, signing in,
 // the dashboard and the settings pages.
 import { Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { accessOf, type User } from "./core/access.ts";
 import { identityOf } from "./core/identity.ts";
 import { ingestRoutes } from "./core/ingest.ts";
@@ -8,6 +9,7 @@ import { sitesOf } from "./core/sites.ts";
 import type { Host } from "./core/types.ts";
 import { DASHBOARD_HEADERS, dashboardRoutes, failed, problem } from "./dashboard/routes.ts";
 import { settingsRoutes, signInPage } from "./dashboard/settings.ts";
+import { THEME_COOKIE, themed } from "./dashboard/views.ts";
 
 export function createApp(host: Host) {
   const { db, config } = host, now = () => host.now();
@@ -30,6 +32,24 @@ export function createApp(host: Host) {
     await next();
     if (c.req.path.startsWith("/api/send") || c.req.path.startsWith("/api/batch") || c.req.path === "/api/heartbeat") return;
     for (const [k, v] of Object.entries(DASHBOARD_HEADERS)) c.res.headers.set(k, v);
+    // A whole page is sent in the theme chosen in its footer, so that it never flashes the other one.
+    const theme = getCookie(c, THEME_COOKIE);
+    if ((theme === "light" || theme === "dark") && c.res.headers.get("content-type")?.startsWith("text/html")) {
+      const sent = c.res;
+      c.res = new Response(themed(await sent.text(), theme), { status: sent.status, headers: sent.headers });
+    }
+  });
+
+  // The footer's choice of theme: remembered by the browser alone, and nothing to do with who is signed in.
+  app.post("/theme", async (c) => {
+    if (!access.sameOrigin(c)) return c.text("cross-site request refused", 403);
+    const f = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
+    if (f.theme === "light" || f.theme === "dark") setCookie(c, THEME_COOKIE, f.theme, { httpOnly: true, sameSite: "Lax", secure: config.secureCookies, path: "/", maxAge: 400 * 86400 });
+    else deleteCookie(c, THEME_COOKIE, { path: "/" });
+    // Back to the page the choice was made on, if that page is one of ours.
+    let back = "/";
+    try { const from = new URL(c.req.header("referer") ?? ""); if (from.origin === new URL(c.req.url).origin || from.origin === config.publicUrl) back = from.pathname + from.search; } catch { /* no page to go back to */ }
+    return c.redirect(back, 303);
   });
 
   app.route("/", access.routes);

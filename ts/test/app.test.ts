@@ -212,8 +212,9 @@ describe("settings", () => {
       "<option selected>Europe/London</option>", "<option>UTC</option>", "<option>Asia/Hong_Kong</option>"]) expect(page, want).toContain(want);
     expect(page).not.toContain("Saved at");
     expect(page).not.toContain("the address you are using now");
+    // (The footer's choice of theme is the one form without a token: it changes nothing but this browser's look.)
     // Every form on it carries the token, and none sits inside another.
-    expect(page.match(/<form /g)!.length).toBe(page.match(/name="csrf"/g)!.length);
+    expect(page.match(/<form (?!class="themes")/g)!.length).toBe(page.match(/name="csrf"/g)!.length);
     expect(page).not.toMatch(/<form(?:(?!<\/form>)[\s\S])*<form/);
 
     // Once an event has come, the page says when and from where.
@@ -357,6 +358,37 @@ describe("settings", () => {
     const page = await (await only.go("/signin")).text();
     expect(page).toContain("/api/signin/start");
     expect(page).not.toContain('name="password"');
+  });
+
+  it("lets a browser choose light or dark, before and after signing in", async () => {
+    const w = make();
+    const post = (theme: string, cookie = "", from = `${SITE}/signin?why=out`) => w.app.request(`${SITE}/theme`, { method: "POST", redirect: "manual", body: new URLSearchParams({ theme }).toString(),
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: SITE, Referer: from, cookie } });
+    const page = async (cookie: string) => (await w.app.request(`${SITE}/signin`, { headers: { cookie } })).text();
+    // Without a choice the page follows the system.
+    const auto = await page("");
+    expect(auto).toContain('<html lang="en">');
+    expect(auto).toContain('value="auto" aria-pressed="true"');
+    // A choice is kept by the browser and sends the person back where they were.
+    const dark = await post("dark");
+    expect(dark.status).toBe(303);
+    expect(dark.headers.get("location")).toBe("/signin?why=out");
+    expect(dark.headers.getSetCookie().join()).toMatch(/gw_theme=dark; .*HttpOnly.*SameSite=Lax/i);
+    const chosen = await page("gw_theme=dark");
+    expect(chosen).toContain('<html lang="en" data-theme="dark">');
+    expect(chosen).toContain('value="dark" aria-pressed="true"');
+    expect(chosen).toContain('value="auto" aria-pressed="false"');
+    expect(await page("gw_theme=light")).toContain('data-theme="light"');
+    // Anything else in the cookie is as good as none, and "auto" forgets the choice.
+    expect(await page("gw_theme=%22%3E%3Cscript")).toContain('<html lang="en">');
+    expect((await post("auto", "gw_theme=dark")).headers.getSetCookie().join()).toMatch(/gw_theme=;.*Max-Age=0/i);
+    // Never to somewhere else, and not at another site's bidding.
+    expect((await post("light", "", "https://elsewhere.example/x")).headers.get("location")).toBe("/");
+    expect((await w.app.request(`${SITE}/theme`, { method: "POST", body: "theme=dark", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://elsewhere.example" } })).status).toBe(403);
+    // Signed in, on a whole page; the parts of a page sent to htmx are left alone.
+    await w.emergency();
+    w.jar.gw_theme = "dark";
+    expect(await (await w.go("/settings")).text()).toContain('data-theme="dark"');
   });
 
   it("signs out", async () => {

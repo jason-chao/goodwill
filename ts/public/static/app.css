@@ -1,5 +1,6 @@
 /* The dashboard's stylesheet. Flat blocks of colour on a grid, type doing the work of boxes and lines,
-   and nothing loaded from elsewhere. Colours follow the system's light or dark setting. */
+   and nothing loaded from elsewhere. Colours follow the system's light or dark setting,
+   unless the person chose one in the footer (data-theme on the root element). */
 :root{
   --ground:#f5f3ee; --ground2:#e4e1d7; --ink:#111111; --dim:#5d5950; --line:#c9c5b9;
   --blue:#1f4fa3; --red:#d42b1e; --yellow:#f2c10f; --mid:#5d5950;
@@ -9,7 +10,7 @@
   color-scheme:light;
 }
 @media (prefers-color-scheme:dark){
-  :root{
+  :root:not([data-theme=light]){
     --ground:#000000; --ground2:#1c1c1c; --ink:#ffffff; --dim:#a6a6a6; --line:#3a3a3a;
     --blue:#2f6fed; --red:#d9301f; --yellow:#ffd400; --mid:#9a9a9a;
     --on-blue:#ffffff; --on-red:#ffffff; --on-yellow:#000000;
@@ -17,6 +18,15 @@
     --prev:#2a2a2a; --hover:#161616; --err:#ff6b5e; --faint:#7d7d7d;
     color-scheme:dark;
   }
+}
+/* The same, for someone who chose dark in the footer whatever their system says. Keep the two alike. */
+:root[data-theme=dark]{
+  --ground:#000000; --ground2:#1c1c1c; --ink:#ffffff; --dim:#a6a6a6; --line:#3a3a3a;
+  --blue:#2f6fed; --red:#d9301f; --yellow:#ffd400; --mid:#9a9a9a;
+  --on-blue:#ffffff; --on-red:#ffffff; --on-yellow:#000000;
+  --block:#ffffff; --on-block:#000000; --neutral:#262626; --on-neutral:#ffffff;
+  --prev:#2a2a2a; --hover:#161616; --err:#ff6b5e; --faint:#7d7d7d;
+  color-scheme:dark;
 }
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -262,7 +272,8 @@ pre.code{margin:0;background:var(--ground2);padding:10px 12px;white-space:pre-wr
 /* sign in */
 .signin{display:grid;grid-template-columns:1fr 1fr;min-height:calc(100vh - 56px)}
 .signin .block{background:#111;color:#fff;padding:48px;display:flex;flex-direction:column;justify-content:space-between}
-@media (prefers-color-scheme:dark){.signin .block{background:#1c1c1c}}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .signin .block{background:#1c1c1c}}
+:root[data-theme=dark] .signin .block{background:#1c1c1c}
 .signin .block .w{font-size:88px;font-weight:300;letter-spacing:-.03em;line-height:1}
 .signin .block .stripes{display:flex;gap:8px;height:12px}
 .signin .block .stripes i{flex:1}
@@ -273,6 +284,10 @@ pre.code{margin:0;background:var(--ground2);padding:10px 12px;white-space:pre-wr
 
 footer.foot{margin-top:40px;padding-top:12px;padding-bottom:12px;color:var(--dim);font-size:13px}
 footer.foot div{border-top:1px solid var(--line);padding-top:10px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+footer.foot .themes{display:flex;gap:14px;align-items:baseline;margin:0}
+footer.foot .themes .pivot{gap:14px}
+footer.foot .themes button{font:inherit;cursor:pointer;min-height:24px}
+@media (max-width:700px){footer.foot .themes button{min-height:40px}}
 
 @media (max-width:899px){
   .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}
