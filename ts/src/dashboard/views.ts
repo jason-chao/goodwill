@@ -68,7 +68,7 @@ ${opts.body}
 </div>`}
 </main>
 <footer class="foot wrap"><div><span>goodwill ${opts.config.version}</span>
-<form class="themes" method="post" action="/theme"><span id="theme-label">Theme</span><span class="pivot" role="group" aria-labelledby="theme-label">${THEMES.map((t) => html`<button type="submit" name="theme" value="${t}" aria-pressed="${t === "auto" ? "true" : "false"}">${t[0]!.toUpperCase() + t.slice(1)}</button>`)}</span></form>
+<form class="themes" method="post" action="/theme"><span class="pivot" role="group" aria-label="Theme">${THEMES.map((t) => html`<button type="submit" name="theme" value="${t}" aria-pressed="${t === "auto" ? "true" : "false"}">${t[0]!.toUpperCase() + t.slice(1)}</button>`)}</span></form>
 ${user ? html`<span>Signed in as ${user.name}</span>` : ""}</div></footer>
 </body>
 </html>
