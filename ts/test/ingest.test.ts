@@ -1,9 +1,9 @@
 // The same cases as the Go edition's tests of the public endpoints, so that both accept, refuse and store alike.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ingestRoutes } from "../src/core/ingest.ts";
+import { ingestRoutes, RETRY_AFTER_MS } from "../src/core/ingest.ts";
 import { identityOf } from "../src/core/identity.ts";
 import { sitesOf } from "../src/core/sites.ts";
 import { KIND, type Site } from "../src/core/types.ts";
@@ -260,6 +260,32 @@ describe("POST /api/batch", () => {
     const n = await e.db.first<Row>("select count(*) events, count(distinct visitor) visitors, count(distinct visit) visits, count(distinct country) countries from events");
     expect(n).toEqual({ events: 40, visitors: 10, visits: 10, countries: 1 });
     expect((await e.db.first<Row>("select count(*) n, min(last_ts) low from visits"))).toEqual({ n: 10, low: e.state.now - 100 + 30 });
+  });
+});
+
+describe("a busy database", () => {
+  it("is tried again, and the sender is told when it stays busy", async () => {
+    const e = await setup(), write = e.host.db.batch.bind(e.host.db);
+    await ok(e.send("event", { hostname: "example.com", url: "/first" }));
+    let refusals = 2;
+    e.host.db.batch = async (list) => { if (refusals-- > 0) throw new Error("D1_ERROR: D1 DB is overloaded."); return write(list); };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    // The waits between attempts are skipped; the rest of the work is real and takes its own time.
+    const settle = async (sent: Promise<Response> | Response) => {
+      const r = Promise.resolve(sent);
+      let done = false; void r.finally(() => { done = true; });
+      while (!done) { await vi.advanceTimersByTimeAsync(Math.max(...RETRY_AFTER_MS)); await new Promise((next) => setImmediate(next)); }
+      return r;
+    };
+    const first = e.send("event", { hostname: "example.com", url: "/" });
+    await ok(settle(first));
+    expect((await e.rows()).length).toBe(2);
+    refusals = 99;
+    const second = e.send("event", { hostname: "example.com", url: "/again" });
+    await ok(settle(second), 503);
+    vi.useRealTimers();
+    expect((await e.rows()).length).toBe(2);
   });
 });
 

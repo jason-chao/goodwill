@@ -58,7 +58,7 @@ export function createApp(host: Host) {
     c.set("user", user);
     await next();
   });
-  app.route("/", settingsRoutes({ sites, access, config, now }));
+  app.route("/", settingsRoutes({ db, sites, access, config, now }));
   app.route("/", dashboardRoutes({ db, sites, config, now }));
   return app;
 }

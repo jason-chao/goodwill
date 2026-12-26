@@ -124,4 +124,8 @@ A session ends after an hour without use: after 24 hours at most with a sign-in 
 | Crawler list | `zgo.at/isbot` | The `isbot` package: the two lists differ slightly at the edges |
 | Overwritten salts | Gone at once | Gone at once on your own server; recoverable for up to 30 days in D1's history |
 
+### Long periods
+
+So that a long period need not read every event, each finished day is counted once and stored, a few minutes after it ends. This is exact for sites whose salt is replaced daily, because no visitor or visit then spans two days. Sites with a longer salt interval, and views with a filter, read the events themselves and are slower over long periods. If you change a site from a longer interval to `day`, long periods that reach back before the change can count a returning visitor once per day.
+
 Both editions accept the same requests, store events in the same tables, and are checked against the same [shared test cases](../../spec/).

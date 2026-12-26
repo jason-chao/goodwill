@@ -2,9 +2,10 @@
 // chart, the realtime view and the list of sites. views.ts turns these into markup.
 import type { HtmlEscapedString } from "hono/utils/html";
 import { KIND, type Db, type Site } from "../core/types.ts";
-import { addDays, dayKey, local, validTimezone, zoned } from "../core/time.ts";
-import { avgDuration, bounceRate, breakdown, dailyViews, NONE, realtime, series, stats, type Filter, type Point, type Query, type Stats } from "./query.ts";
-import { clock, dayLabel, days, hourLabel, parsePeriod, periodQuery, queryEscape, queryString, type Period } from "./period.ts";
+import { addDays, dayKey, local, zoned } from "../core/time.ts";
+import { avgDuration, bounceRate, NONE, realtime, stats, type Filter, type Point, type Query, type Stats } from "./query.ts";
+import { clock, dayLabel, days, hourLabel, parsePeriod, periodQuery, queryEscape, queryString, zoneOf, type Period } from "./period.ts";
+import { planSummary, readBreakdown, readDailyViews, readSeries, type Plan } from "./summary.ts";
 import { fixed, formatDuration, formatInt, sparkline } from "./format.ts";
 
 export const PANEL_LIMIT = 10;
@@ -12,8 +13,7 @@ export const PANEL_LIMIT = 10;
 /** The credit a source of location data asks for. Shown beside location data only. */
 export type Credit = { text: string; url: string };
 
-/** A site's timezone, or UTC when the stored one is not known to this runtime. */
-export const zoneOf = (site: Pick<Site, "timezone">): string => (validTimezone(site.timezone) ? site.timezone : "UTC");
+export { zoneOf };
 
 export interface TabDef { dim: string; label: string }
 /** One card of breakdowns on the site page. */
@@ -86,10 +86,11 @@ export interface PanelView {
   credit?: Credit;
 }
 
-export async function buildPanel(db: Db, site: Site, p: Period, filters: Filter[], dim: string, limit: number, credit?: Credit): Promise<PanelView> {
+/** plan says which days can be read from the daily summaries; null reads everything from the events. */
+export async function buildPanel(db: Db, site: Site, p: Period, filters: Filter[], dim: string, limit: number, credit?: Credit, plan: Plan | null = null): Promise<PanelView> {
   const { card, tab } = cardOf(dim);
   // One more than is shown, to know whether there are more.
-  let rows = await breakdown(db, periodQuery(p, site.id, filters), dim, limit + 1);
+  let rows = await readBreakdown(db, periodQuery(p, site.id, filters), dim, limit + 1, plan);
   const base = `/sites/${site.id}`;
   const qs = queryString(p, filters);
   const pv: PanelView = {
@@ -157,8 +158,8 @@ export interface ChartData { x: number[]; visitors: number[]; views: number[]; h
 export interface TableRow { label: string; visitors: number; views: number }
 
 /** The stored buckets with the gaps filled, so the chart has a point for every hour or day of the period. */
-export async function filledSeries(db: Db, q: Query, p: Period): Promise<{ chart: ChartData; rows: TableRow[] }> {
-  const points = await series(db, q, p.hourly);
+export async function filledSeries(db: Db, q: Query, p: Period, plan: Plan | null = null): Promise<{ chart: ChartData; rows: TableRow[] }> {
+  const points = await readSeries(db, q, p.hourly, plan);
   const have = new Map<string, Point>();
   for (const pt of points) have.set(`${pt.day}/${pt.hour}`, pt);
   const chart: ChartData = { x: [], visitors: [], views: [], hourly: p.hourly, timezone: p.tz };
@@ -224,10 +225,11 @@ export async function siteCard(db: Db, site: Site, now: number): Promise<SiteCar
   const tz = zoneOf(site);
   const p = parsePeriod(new URLSearchParams({ period: "today" }), tz, now);
   const first = addDays(p.first.y, p.first.m, p.first.d, -(SPARK_DAYS - 1));
-  const [st, daily] = await Promise.all([
-    stats(db, periodQuery(p, site.id, [])),
-    dailyViews(db, site.id, zoned(first.y, first.m, first.d, 0, tz)),
-  ]);
+  const since = zoned(first.y, first.m, first.d, 0, tz);
+  const st = await stats(db, periodQuery(p, site.id, []));
+  // Today is read from the events; the days before it from the daily summaries where the site has them.
+  const plan = await planSummary(db, site, { siteId: site.id, from: since, to: Infinity }, now);
+  const daily = await readDailyViews(db, site.id, since, plan);
   const values: number[] = [];
   for (let i = 0; i < SPARK_DAYS; i++) values.push(daily.get(dayKey(addDays(first.y, first.m, first.d, i))) ?? 0);
   return { site, visitors: st.visitors, views: st.views, spark: sparkline(values), total: values.reduce((a, b) => a + b, 0) };

@@ -1,9 +1,12 @@
 // The date range a dashboard page covers, the filters on it, and the query strings that reproduce both.
 import type { Site } from "../core/types.ts";
-import { addDays, local, zoned } from "../core/time.ts";
+import { addDays, local, validTimezone, zoned } from "../core/time.ts";
 import { validDimension, type Filter, type Query } from "./query.ts";
 
 export interface Day { y: number; m: number; d: number }
+
+/** A site's timezone, or UTC when the stored one is not known to this runtime. */
+export const zoneOf = (site: Pick<Site, "timezone">): string => (validTimezone(site.timezone) ? site.timezone : "UTC");
 
 /** A date range as whole days in the site's timezone. */
 export interface Period {

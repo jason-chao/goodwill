@@ -13,6 +13,8 @@ const MAX_BATCH_EVENTS = 500;
 const MAX_BATCH_BYTES = 2 << 20;
 /** How far ahead of this clock a supplied timestamp may be, in seconds. */
 const MAX_CLOCK_SKEW = 300;
+/** How long to wait before each further attempt to write, when the database refuses. */
+export const RETRY_AFTER_MS = [400, 1500, 4000];
 
 interface Result { status: number; message: string }
 const ACCEPTED: Result = { status: 200, message: "" };
@@ -30,6 +32,19 @@ const INSERT = `insert into events (
 ) values (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?)`;
 
 const nz = (s: string | undefined): Param => (s ? s : null);
+/**
+ * The database can be busy for a moment (someone opening a heavy dashboard page, say), so what touches it is
+ * tried a few times. Each thing tried is all-or-nothing, so trying again cannot store an event twice.
+ */
+async function patiently<T>(work: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await work(); } catch (e) {
+      if (attempt >= RETRY_AFTER_MS.length) throw e;
+      await new Promise((r) => setTimeout(r, RETRY_AFTER_MS[attempt]));
+    }
+  }
+}
+
 const SHAPE = "request body is not valid JSON of the expected shape";
 
 /** Would a spreadsheet run this as a formula, if it opened it from an export? */
@@ -199,7 +214,7 @@ export function ingestRoutes(host: Host, sites: Sites, identity: Identity): Hono
     }
 
     let id;
-    try { id = await identity.identify(site, addr, userAgent, ts, now, seen); } catch (e) { console.error("identify failed:", (e as Error).message); return refuse(500, "internal error"); }
+    try { id = await patiently(() => identity.identify(site, addr, userAgent, ts, now, seen)); } catch (e) { console.error("identify failed:", (e as Error).message); return refuse(503, "busy, try again shortly"); }
     if (id === BEFORE_SALT) return refuse(400, "timestamp is older than the current salt interval");
 
     // How a visit arrived is recorded once, on the page view that starts it.
@@ -235,7 +250,7 @@ export function ingestRoutes(host: Host, sites: Sites, identity: Identity): Hono
   async function store(seen: Seen, out: Statement[]): Promise<boolean> {
     out.push(...identity.finish(seen));
     if (out.length === 0) return true;
-    try { await host.db.batch(out); return true; } catch (e) { console.error("writing events failed:", (e as Error).message); notedProps.clear(); return false; }
+    try { await patiently(() => host.db.batch(out)); return true; } catch (e) { console.error("writing events failed:", (e as Error).message); notedProps.clear(); return false; }
   }
 
   app.get("/api/heartbeat", (c) => c.json({ ok: true }));

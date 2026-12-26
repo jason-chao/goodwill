@@ -3,6 +3,8 @@
 import { createApp } from "./app.ts";
 import { identityOf } from "./core/identity.ts";
 import { suppliedLocation } from "./core/enrich.ts";
+import { sitesOf } from "./core/sites.ts";
+import { buildSummaries } from "./dashboard/summary.ts";
 import type { Db, Host, Param } from "./core/types.ts";
 import { VERSION } from "./version.ts";
 
@@ -64,9 +66,13 @@ export default {
     if (!app || appFor !== env.DB) { app = createApp(hostFor(env, req)); appFor = env.DB; }
     return app.fetch(req, env, ctx);
   },
-  // Every few minutes: forget visits that have ended and sessions that have run out.
+  // Every few minutes: forget visits that have ended and sessions that have run out, and summarise finished days.
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const db = d1(env.DB), now = Math.floor(Date.now() / 1000);
-    ctx.waitUntil(Promise.all([identityOf(db).evict(now), db.run("delete from sessions where exp <= ?", [now])]));
+    ctx.waitUntil((async () => {
+      await Promise.all([identityOf(db).evict(now), db.run("delete from sessions where exp <= ?", [now])]);
+      // And count up days that have ended, a little at a time so that the database stays free for events.
+      await buildSummaries(db, sitesOf(db, () => now), now, 2000).catch((e) => console.error("summaries failed:", (e as Error).message));
+    })());
   },
 };

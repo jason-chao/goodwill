@@ -23,7 +23,7 @@ interface Dimension {
 }
 
 // Column names and conditions reach the SQL text from this table only, never from a request.
-const dimensions: Record<string, Dimension> = {
+export const dimensions: Readonly<Record<string, Dimension>> = {
   path: { col: "path", cond: "e.kind = 1" },
   host: { col: "host", cond: "e.kind = 1" },
   referrer: { col: "ref_host", visitLevel: true, cond: "e.kind = 1 and e.ref_host is not null" },
@@ -82,13 +82,13 @@ export const avgDuration = (s: Stats): number => (s.visits === 0 ? 0 : s.duratio
 /** Headline numbers. Page speed and identify records are not counted as activity. */
 export async function stats(db: Db, q: Query): Promise<Stats> {
   const w = where(q);
-  const [a, b] = await Promise.all([
-    db.first<{ views: number; visitors: number }>(`select coalesce(sum(e.kind = 1), 0) as views, count(distinct e.visitor) as visitors
-		from events e where ${w.sql} and e.kind in (1, 2)`, w.params),
-    db.first<{ visits: number; bounces: number; duration: number }>(`select count(*) as visits, coalesce(sum(n = 1), 0) as bounces, coalesce(sum(dur), 0) as duration from (
+  // One after the other: each reads every event of the period, and a busy database copes better with a
+  // queue than with a crowd.
+  const a = await db.first<{ views: number; visitors: number }>(`select coalesce(sum(e.kind = 1), 0) as views, count(distinct e.visitor) as visitors
+		from events e where ${w.sql} and e.kind in (1, 2)`, w.params);
+  const b = await db.first<{ visits: number; bounces: number; duration: number }>(`select count(*) as visits, coalesce(sum(n = 1), 0) as bounces, coalesce(sum(dur), 0) as duration from (
 			select count(*) n, max(e.ts) - min(e.ts) dur
-			from events e where ${w.sql} and e.kind in (1, 2) group by e.visit)`, w.params),
-  ]);
+			from events e where ${w.sql} and e.kind in (1, 2) group by e.visit)`, w.params);
   return { views: a?.views ?? 0, visitors: a?.visitors ?? 0, visits: b?.visits ?? 0, bounces: b?.bounces ?? 0, duration: b?.duration ?? 0 };
 }
 
@@ -117,25 +117,34 @@ export interface Row {
   count: number;
 }
 
-/** The top values of a dimension by visitors. The dimension "entry" lists the first page of each visit. */
-export async function breakdown(db: Db, q: Query, dim: string, limit: number): Promise<Row[]> {
+/** How a breakdown is ordered: most visitors first, then the higher count, then the value as SQLite compares text. */
+export const BREAKDOWN_ORDER = "order by 2 desc, 3 desc, 1 limit ?";
+
+/**
+ * The statement that counts every value of a dimension, without order or limit, so that it can also be
+ * added to figures kept elsewhere before the top values are chosen.
+ */
+export function breakdownSql(q: Query, dim: string): { sql: string; params: Param[] } {
   const w = where(q);
-  let sql: string;
   if (dim === "entry") {
     // With a bare column next to min(), SQLite takes it from the row holding the minimum, i.e. the first
     // page view of the visit.
-    sql = `select coalesce(path, '') as value, count(distinct visitor) as visitors, count(*) as count from (
+    return { params: w.params, sql: `select coalesce(path, '') as value, count(distinct visitor) as visitors, count(*) as count from (
 				select e.visit, e.visitor, e.path, min(e.id) from events e
 				where ${w.sql} and e.kind = 1 group by e.visit)
-			group by 1 order by 2 desc, 3 desc, 1 limit ?`;
-  } else {
-    if (!validDimension(dim)) throw new Error(`unknown dimension ${JSON.stringify(dim)}`);
-    const d = dimensions[dim]!;
-    sql = `select coalesce(e.${d.col}, '') as value, count(distinct e.visitor) as visitors, count(*) as count
-			from events e where ${w.sql} and ${d.cond}
-			group by 1 order by 2 desc, 3 desc, 1 limit ?`;
+			group by 1` };
   }
-  return db.all<Row>(sql, [...w.params, limit]);
+  if (!validDimension(dim)) throw new Error(`unknown dimension ${JSON.stringify(dim)}`);
+  const d = dimensions[dim]!;
+  return { params: w.params, sql: `select coalesce(e.${d.col}, '') as value, count(distinct e.visitor) as visitors, count(*) as count
+			from events e where ${w.sql} and ${d.cond}
+			group by 1` };
+}
+
+/** The top values of a dimension by visitors. The dimension "entry" lists the first page of each visit. */
+export async function breakdown(db: Db, q: Query, dim: string, limit: number): Promise<Row[]> {
+  const all = breakdownSql(q, dim);
+  return db.all<Row>(`${all.sql} ${BREAKDOWN_ORDER}`, [...all.params, limit]);
 }
 
 /** One observed value of an event property. */
@@ -152,7 +161,7 @@ export interface Prop {
 
 // Text is ordered here as SQLite and the Go edition order it: by its bytes as UTF-8, which is the order of
 // its code points. JavaScript's own comparison differs for characters outside the basic plane.
-function compareText(a: string, b: string): number {
+export function compareText(a: string, b: string): number {
   const x = Array.from(a), y = Array.from(b);
   for (let i = 0; i < x.length && i < y.length; i++) {
     const d = x[i]!.codePointAt(0)! - y[i]!.codePointAt(0)!;
@@ -161,28 +170,33 @@ function compareText(a: string, b: string): number {
   return x.length - y.length;
 }
 
-/**
- * The properties sent with the named custom event: the most common values of each key and, for numbers,
- * their totals.
- */
-export async function eventProps(db: Db, q: Query, event: string, valuesPerKey: number): Promise<Prop[]> {
+/** One property of an event as counted: numeric_n is how many of its values were numbers. */
+export interface PropKeyRow { key: string | number; count: number; numeric_n: number; sum: number; min: number; max: number }
+/** One value of one property as counted. */
+export interface PropValueRow { key: string | number; value: string | null; count: number; visitors: number }
+
+/** Counts the properties sent with the named custom event, and every value of each. */
+export async function propRows(db: Db, q: Query, event: string): Promise<{ keys: PropKeyRow[]; values: PropValueRow[] }> {
   const w = where(q);
   const params = [...w.params, event];
   const numeric = "je.type in ('integer', 'real')";
-  const [keys, values] = await Promise.all([
-    db.all<{ key: string | number; count: number; numeric_n: number; sum: number; min: number; max: number }>(`select je.key as key, count(*) as count, coalesce(sum(${numeric}), 0) as numeric_n,
+  const keys = await db.all<PropKeyRow>(`select je.key as key, count(*) as count, coalesce(sum(${numeric}), 0) as numeric_n,
 			coalesce(sum(case when ${numeric} then je.value end), 0) as sum,
 			coalesce(min(case when ${numeric} then je.value end), 0) as min,
 			coalesce(max(case when ${numeric} then je.value end), 0) as max
 		from events e, json_each(e.props) je
 		where ${w.sql} and e.kind = 2 and e.name = ? and e.props is not null
-		group by je.key order by 2 desc, 1`, params),
-    db.all<{ key: string | number; value: string | null; count: number; visitors: number }>(`select je.key as key, case je.type when 'true' then 'true' when 'false' then 'false'
+		group by je.key order by 2 desc, 1`, params);
+  const values = await db.all<PropValueRow>(`select je.key as key, case je.type when 'true' then 'true' when 'false' then 'false'
 				else cast(je.value as text) end as value, count(*) as count, count(distinct e.visitor) as visitors
 		from events e, json_each(e.props) je
 		where ${w.sql} and e.kind = 2 and e.name = ? and e.props is not null
-		group by 1, 2`, params),
-  ]);
+		group by 1, 2`, params);
+  return { keys, values };
+}
+
+/** Turns the counts into what the page shows. keys must be in order: the most often seen first, then by name. */
+export function foldProps(keys: PropKeyRow[], values: PropValueRow[], valuesPerKey: number): Prop[] {
   const props: Prop[] = [];
   const index = new Map<string, Prop>();
   for (const r of keys) {
@@ -200,6 +214,15 @@ export async function eventProps(db: Db, q: Query, event: string, valuesPerKey: 
     if (p.values.length > valuesPerKey) p.values.length = valuesPerKey;
   }
   return props;
+}
+
+/**
+ * The properties sent with the named custom event: the most common values of each key and, for numbers,
+ * their totals.
+ */
+export async function eventProps(db: Db, q: Query, event: string, valuesPerKey: number): Promise<Prop[]> {
+  const { keys, values } = await propRows(db, q, event);
+  return foldProps(keys, values, valuesPerKey);
 }
 
 /** One line of the realtime feed. */

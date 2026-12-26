@@ -5,7 +5,8 @@ import { html } from "hono/html";
 import type { Access, User } from "../core/access.ts";
 import { MIN_PASSWORD } from "../core/access.ts";
 import type { Sites } from "../core/sites.ts";
-import type { Config, Site } from "../core/types.ts";
+import type { Config, Db, Site } from "../core/types.ts";
+import { clearSummaries } from "./summary.ts";
 import { local } from "../core/time.ts";
 import { page, type Markup } from "./views.ts";
 
@@ -62,7 +63,7 @@ const SWITCHES: [keyof Site["settings"]["collect"], string][] = [
 interface Note { ok?: string; error?: string; key?: string }
 const noteOf = (n: Note) => html`${n.error ? html`<p class="error" role="alert">${n.error}</p>` : ""}${n.ok ? html`<p class="ok" role="status">${n.ok}</p>` : ""}`;
 
-export function settingsRoutes(deps: { sites: Sites; access: Access; config: Config; now(): number }): Hono<{ Variables: { user: User } }> {
+export function settingsRoutes(deps: { db: Db; sites: Sites; access: Access; config: Config; now(): number }): Hono<{ Variables: { user: User } }> {
   const { sites, access, config } = deps;
   const app = new Hono<{ Variables: { user: User } }>();
   const csrf = (u: User) => html`<input type="hidden" name="csrf" value="${u.csrf}">`;
@@ -191,6 +192,8 @@ ${note.key ? html`<section class="card"><h2>New ingest key</h2><p>Copy it now. O
       },
     };
     try { await sites.update(next); } catch (e) { return sitePage(c, site, { error: `Not saved: ${(e as Error).message}.` }, 400); }
+    // Days already counted up were counted under the old day boundaries or salt interval.
+    if (next.timezone !== site.timezone || next.saltInterval !== site.saltInterval) await clearSummaries(deps.db, site.id);
     return sitePage(c, (await sites.byId(site.id))!, { ok: "Saved." });
   });
 

@@ -120,3 +120,59 @@ create table if not exists sessions (
     exp    integer not null
 ) without rowid;
 create index if not exists sessions_sub on sessions (sub);
+
+-- Daily summaries, so that a page covering months does not read every event.
+-- They are worked out from the events table once a day is over, and can be
+-- emptied at any time: they are built again from the events.
+--
+-- They are kept only for sites whose visitors are recognised for one day at a
+-- time. For those, nobody is counted on two days and no visit crosses
+-- midnight, so the figures of a range of days are the sums of its days.
+
+-- One row for every day that has been summarised, with its headline numbers:
+-- a day without events has a row of zeros. exact is 0 when events in the
+-- day's hours carry another day (after a change of timezone, for example);
+-- such a day is always read from the events instead.
+create table if not exists summary_days (
+    site_id   integer not null,
+    local_day integer not null,
+    views     integer not null,
+    visitors  integer not null,
+    visits    integer not null,
+    bounces   integer not null,
+    duration  integer not null,
+    exact     integer not null,
+    built_at  integer not null,
+    primary key (site_id, local_day)
+) without rowid;
+
+-- Visitors and page views (or events) per value of each thing the dashboard
+-- breaks down by; dim is the name of the breakdown, "entry" for entry pages.
+-- A missing value is stored as ''.
+create table if not exists summary_values (
+    site_id   integer not null,
+    dim       text    not null,
+    local_day integer not null,
+    value     text    not null,
+    visitors  integer not null,
+    count     integer not null,
+    primary key (site_id, dim, local_day, value)
+) without rowid;
+
+-- What was sent with custom events: how often each value of each property
+-- was seen and, where values were numbers, how many, their total, the lowest
+-- and the highest.
+create table if not exists summary_props (
+    site_id   integer not null,
+    event     text    not null,
+    local_day integer not null,
+    key       text    not null,
+    value     text    not null,
+    count     integer not null,
+    visitors  integer not null,
+    numeric_n integer not null,
+    num_sum   real,
+    num_min   real,
+    num_max   real,
+    primary key (site_id, event, local_day, key, value)
+) without rowid;

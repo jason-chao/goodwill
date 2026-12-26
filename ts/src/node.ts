@@ -16,7 +16,9 @@ import { createApp } from "./app.ts";
 import { identityOf } from "./core/identity.ts";
 import { suppliedLocation } from "./core/enrich.ts";
 import { contains, formatAddr, parseAddr, parsePrefixes } from "./core/net.ts";
+import { sitesOf } from "./core/sites.ts";
 import { openDb } from "./core/sqlite.ts";
+import { buildSummaries } from "./dashboard/summary.ts";
 import type { Host, Location } from "./core/types.ts";
 import { VERSION } from "./version.ts";
 
@@ -128,6 +130,10 @@ export async function start() {
   // Every minute: forget visits that have ended and sessions that have run out.
   const identity = identityOf(db);
   setInterval(() => { const now = host.now(); identity.evict(now).catch(() => {}); db.run("delete from sessions where exp <= ?", [now]).catch(() => {}); }, 60_000).unref();
+  // Every five minutes, and once at the start: count up days that have ended, so that long periods need not read every event.
+  const summarise = () => buildSummaries(db, sitesOf(db, host.now), host.now(), 5000).catch((e) => console.error("summaries failed:", (e as Error).message));
+  setInterval(summarise, 300_000).unref();
+  void summarise();
 
   const [hostname, port] = (() => { const l = setting("LISTEN") ?? "127.0.0.1:8080", i = l.lastIndexOf(":"); return [l.slice(0, i).replace(/^\[|\]$/g, ""), Number(l.slice(i + 1))] as const; })();
   const server = serve({ fetch: app.fetch, hostname, port }, () => {
