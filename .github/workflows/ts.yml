@@ -27,8 +27,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - name: Both editions serve the same tracker and dashboard files
-        run: |
-          cmp public/script.js ../go/tracker/script.js
-          diff -r public/static ../go/web/static
+      - name: Both editions serve the same tracker
+        run: cmp public/script.js ../go/tracker/script.js
       - run: npm run check:bundle

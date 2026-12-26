@@ -4,12 +4,16 @@ import { html } from "hono/html";
 import { openDb } from "../src/core/sqlite.ts";
 import { sitesOf } from "../src/core/sites.ts";
 import { local } from "../src/core/time.ts";
-import type { Config, Db, Param } from "../src/core/types.ts";
-import { fixed, formatDuration, formatFloat, formatInt, sparkline } from "../src/dashboard/format.ts";
-import { delta, filledSeries, siteCard } from "../src/dashboard/panels.ts";
-import { days, encodeQuery, isoDay, parseFilters, parsePeriod, periodQuery, previous, queryString, saltNote } from "../src/dashboard/period.ts";
+import type { Config, Db, Param, Site } from "../src/core/types.ts";
+import { fixed, formatDuration, formatFloat, formatInt } from "../src/dashboard/format.ts";
+import { buildChart, delta, pointsChange, siteCard, tiles, valueLabel } from "../src/dashboard/panels.ts";
+import {
+  bucketOf, days, encodeQuery, isoDay, parseFilters, parseMeasure, parsePeriod, periodQuery, previous, rangeText, running, saltNote, viewQuery,
+  type Measure, type Period, type View,
+} from "../src/dashboard/period.ts";
+import { measures } from "../src/dashboard/query.ts";
 import { dashboardRoutes } from "../src/dashboard/routes.ts";
-import { page, saltLabel } from "../src/dashboard/views.ts";
+import { page } from "../src/dashboard/views.ts";
 
 const at = (iso: string) => Date.parse(iso) / 1000;
 const NOW = at("2026-06-15T13:30:00Z");
@@ -48,14 +52,21 @@ async function setup(config: Partial<Config> = {
   const app = new Hono<{ Variables: { user: { name: string; csrf: string } } }>();
   app.use("*", async (c, next) => { c.set("user", { name: "admin <a>", csrf: "token-123" }); await next(); });
   app.route("/", dashboardRoutes({ db, sites, config: { ...baseConfig, ...config }, now: () => NOW }));
-  const get = (path: string) => app.request(`http://dash.example.com${path}`);
+  const get = (path: string, headers: Record<string, string> = {}) => app.request(`http://dash.example.com${path}`, { headers });
   const body = async (path: string) => {
     const r = await get(path);
     const text = await r.text();
     expect(r.status, `${path}: ${text.slice(0, 200)}`).toBe(200);
     return text;
   };
-  return { db, sites, site, get, body };
+  /** As htmx asks for a part of a page. */
+  const part = async (path: string) => {
+    const r = await get(path, { "HX-Request": "true" });
+    const text = await r.text();
+    expect(r.status, `${path}: ${text.slice(0, 200)}`).toBe(200);
+    return text;
+  };
+  return { db, sites, site, get, body, part };
 }
 
 function has(page: string, ...wants: string[]) {
@@ -66,13 +77,20 @@ describe("dashboard pages", () => {
   it("lists the sites", async () => {
     const { body } = await setup();
     const page = await body("/");
-    has(page, "<title>Sites · goodwill</title>", "Demo &lt;site&gt;", "Visitors today", "<svg", "3 page views in 14 days", 'href="/sites/1"');
+    has(page, "<title>Sites · goodwill</title>", "Demo &lt;site&gt;", "Visitors today", "Page views today", '<b class="num">3</b> in 14 days',
+      "Page views, 2 Jun to today", 'href="/sites/1"', "<small>example.com</small>", 'href="/settings#add"');
+    // Fourteen days of bars, the last of them today's, which is still filling up.
+    expect(page.match(/<b[^>]* style="height:/g)).toHaveLength(14);
+    has(page, '<b class="hatch" style="height:100.0%"></b></div>');
     // The location credit belongs beside location data, not on every page.
     expect(page).not.toContain("Geo credit");
     // The layout: who is signed in, a way to the settings, and a sign-out form that carries the session's token.
-    has(page, 'href="/static/app.css"', 'src="/static/app.js"', 'src="/static/vendor/htmx.min.js"', "goodwill test",
-      '<form method="post" action="/signout">', '<input type="hidden" name="csrf" value="token-123">', '<a href="/settings">Settings</a>',
-      '<span class="who">admin &lt;a&gt;</span>');
+    has(page, 'href="/static/app.css"', 'src="/static/app.js"', 'src="/static/vendor/htmx.min.js"', "<span>goodwill test</span>",
+      '<form method="post" action="/signout"><input type="hidden" name="csrf" value="token-123">', '<a href="/settings">Settings</a>',
+      '<span class="who">admin &lt;a&gt;</span>', "<span>Signed in as admin &lt;a&gt;</span>");
+    // Nothing is loaded that the content policy would refuse: no script in the page itself, no chart library.
+    expect(page).not.toMatch(/<script(?![^>]* src="\/static\/)/);
+    expect(page).not.toContain("uplot");
   });
 
   it("says where to add a site when there is none", async () => {
@@ -80,110 +98,196 @@ describe("dashboard pages", () => {
     const app = new Hono<{ Variables: { user: { name: string; csrf: string } } }>();
     app.route("/", dashboardRoutes({ db, sites: sitesOf(db, () => NOW), config: baseConfig, now: () => NOW }));
     const page = await (await app.request("/")).text();
-    has(page, "No sites yet", 'href="/settings"');
+    has(page, "No sites yet", 'href="/settings#add"');
     // Without a signed-in person the layout shows no sign-out form.
     expect(page).not.toContain("/signout");
   });
 
-  it("shows a site: tiles, chart, cards, filters", async () => {
-    const { body } = await setup();
+  it("shows a site: sites and sections, period, tiles, panels", async () => {
+    const { body, sites } = await setup();
+    await sites.create({ name: "Other", timezone: "UTC" });
     let page = await body("/sites/1?period=today");
-    has(page, "Demo &lt;site&gt;", '"visitors":[', '"timezone":"Europe/London"', '"hourly":true', "Bounce rate",
-      "/pricing", "google.com", 'data-country="GB"', "signup", "Unknown", "Show as a table",
-      'href="/sites/1?f=path%3A%2Fpricing&amp;period=today"', 'aria-current="page"', 'aria-current="true"',
-      "Changes are against the day before.", "No earlier data", "Mon 15 Jun, 14:00",
-      'hx-get="/sites/1/event?name=signup&amp;period=today" hx-target="#props"',
-      'hx-get="/sites/1/panel?dim=entry&amp;period=today" hx-target="#card-pages" hx-swap="innerHTML"',
-      'href="/sites/1?f=country%3A%28none%29&amp;period=today"');
-    // Values that came from visitors are escaped wherever they appear.
+    // Every site in a row, this one marked, the others leading to the same view of themselves.
+    has(page, '<a href="/sites/1?period=today" aria-current="true">Demo &lt;site&gt;</a>', '<a href="/sites/2?period=today">Other</a>',
+      '<a href="/" class="add">All sites</a>', '<p class="domain">example.com</p>',
+      '<a href="/sites/1" aria-current="page">Overview</a>', '<a href="/sites/1/realtime">Realtime</a>', '<a href="/sites/1/setup">Setup and settings</a>');
+    // The periods, with the dates they come to; the date fields only for a custom range.
+    has(page, '<a href="/sites/1?period=today" aria-current="true">Today</a>', '<a href="/sites/1?period=12m">Last 12 months</a>',
+      '<a href="/sites/1?from=2026-06-15&amp;period=custom&amp;to=2026-06-15">Custom range</a>', '<span class="range num">Mon 15 Jun 2026, up to 14:30</span>');
+    expect(page).not.toContain('type="date"');
+    has(page, "No filters. Choose any row below to filter the whole page by it.");
+    // Two visitors, two visits, three page views; one visit is a single page.
+    const values = [...page.matchAll(/<span class="v num">([^<]*)<\/span>/g)].map((m) => m[1]);
+    expect(values).toEqual(["2", "2", "3", "50%", "30s", "0"]);
+    has(page, "no earlier figures", "Changes are for so far today against yesterday up to 14:30.",
+      '<a class="tile yellow" href="/sites/1/realtime"><span class="t">Right now</span>', "visitors, last 5 minutes");
+    // Rows are links that filter the page; values that came from visitors are escaped wherever they appear.
+    has(page, '<a class="row" href="/sites/1?f=path%3A%2Fpricing&amp;period=today"><span class="lab">/pricing<small>filter by this</small></span>',
+      "google.com", "United Kingdom", "Unknown", 'href="/sites/1?f=country%3A%28none%29&amp;period=today"',
+      '<button type="button" role="tab" aria-selected="false" tabindex="-1" hx-get="/sites/1/panel?dim=entry&amp;period=today" hx-target="#p-pages" hx-swap="innerHTML">Entry pages</button>',
+      '<div class="pivot" role="tablist" aria-label="Pages">', 'role="tabpanel"');
     expect(page).not.toContain("<script>alert(1)</script>");
     has(page, "/&lt;script&gt;alert(1)&lt;/script&gt;");
-    // Two visitors, two visits, three page views; one visit is a single page.
-    has(page, '<div class="tile-value">2</div>', '<div class="tile-value">3</div>', '<div class="tile-value">50%</div>', '<div class="tile-value">30s</div>');
-    // The chart's data is what static/app.js reads: one point per hour of the day, in unix seconds.
-    const chart = JSON.parse(/<script type="application\/json" id="chart-data">(.*?)<\/script>/s.exec(page)![1]!);
-    expect(Object.keys(chart)).toEqual(["x", "visitors", "views", "hourly", "timezone"]);
-    expect(chart.x).toHaveLength(24);
-    expect(chart.x[0]).toBe(at("2026-06-14T23:00:00Z"));
-    expect(chart.visitors[14]).toBe(2);
-    expect(chart.views[14]).toBe(3);
-    expect(chart.views.reduce((a: number, b: number) => a + b, 0)).toBe(3);
+    // The panels in their order, and the properties of the most common event fetched once the page is up.
+    const order = [...page.matchAll(/<section class="panel" id="p-([a-z]+)"/g)].map((m) => m[1]);
+    expect(order).toEqual(["pages", "sources", "locations", "tech", "events", "props"]);
+    has(page, '<a class="props" href="/sites/1?event=signup&amp;period=today#p-props" hx-get="/sites/1/event?name=signup&amp;period=today" hx-target="#p-props" hx-swap="innerHTML" aria-current="true">Properties<span class="sr"> of signup</span></a>',
+      '<section class="panel" id="p-props" aria-label="Event properties" hx-get="/sites/1/event?name=signup&amp;period=today" hx-trigger="load" hx-swap="innerHTML">');
 
-    // One credit, as a link, in the Locations card only.
+    // One credit, as a link, in the Locations panel only.
     expect(page.split("Geo credit")).toHaveLength(2);
     has(page, '<a href="https://geo.example" rel="noopener" target="_blank">Geo credit</a>');
     const credit = page.indexOf("Geo credit");
-    expect(credit).toBeGreaterThan(page.indexOf('id="card-locations"'));
-    expect(credit).toBeLessThan(page.indexOf('id="card-tech"'));
+    expect(credit).toBeGreaterThan(page.indexOf('id="p-locations"'));
+    expect(credit).toBeLessThan(page.indexOf('id="p-tech"'));
 
     page = await body("/sites/1?period=30d");
-    has(page, "Visitors are recognised for one day at a time", "Changes are against the 30 days before.", "Mon 15 Jun 2026", '"hourly":false');
+    has(page, "Visitors are recognised for one day at a time", '<span class="range num">17 May to 15 Jun 2026</span>',
+      "Today is still running, so changes compare these 30 days up to 14:30 with the 30 days before up to the same time on their last day.");
     expect(await body("/sites/1?period=today")).not.toContain("Visitors are recognised");
+    has(await body("/sites/1?period=yesterday"), "Changes are against the day before.", '<span class="range num">Sun 14 Jun 2026</span>', "Nothing recorded in this period.");
 
-    page = await body("/sites/1?period=today&f=referrer:google.com&f=bogus:1");
-    has(page, "Referrer: google.com", '<div class="tile-value">1</div>', '<input type="hidden" name="f" value="referrer:google.com">',
-      'class="chip" href="/sites/1?period=today"', 'href="/sites/1?f=referrer%3Agoogle.com&amp;period=30d"',
-      'href="/sites/1?f=referrer%3Agoogle.com&amp;f=path%3A%2Fpricing&amp;period=today"');
+    page = await body("/sites/1?period=today&f=referrer:google.com&f=country:GB&f=bogus:1");
+    // Filters are named as the tables name things, and each can be taken off by a link that says what it does.
+    has(page, '<span class="hint">Showing only</span>', '<span class="chip"><span>Referrer: google.com</span><a href="/sites/1?f=country%3AGB&amp;period=today" aria-label="Remove google.com filter">×</a></span>',
+      '<span>Country: United Kingdom</span><a href="/sites/1?f=referrer%3Agoogle.com&amp;period=today" aria-label="Remove United Kingdom filter">×</a>',
+      '<a class="linkbtn" href="/sites/1?period=today">Clear all</a>', 'href="/sites/1?f=referrer%3Agoogle.com&amp;f=country%3AGB&amp;period=30d"',
+      'href="/sites/1?f=referrer%3Agoogle.com&amp;f=country%3AGB&amp;f=path%3A%2Fpricing&amp;period=today"',
+      // The row that is the filter takes it off again.
+      '<a class="row" href="/sites/1?f=referrer%3Agoogle.com&amp;period=today" aria-current="true"><span class="lab">United Kingdom<small>remove filter</small></span>',
+      // Another site is offered without filters that name this site's things.
+      '<a href="/sites/2?period=today">Other</a>');
+    expect([...page.matchAll(/<span class="v num">([^<]*)<\/span>/g)][0]![1]).toBe("1");
     expect(page).not.toContain("bogus");
 
-    page = await body("/sites/1?period=custom&from=2026-06-01&to=2026-06-15");
-    has(page, "1 Jun 2026 to 15 Jun 2026", 'value="2026-06-01"', 'value="2026-06-15"', "from=2026-06-01&amp;period=custom&amp;to=2026-06-15");
-    has(await body("/sites/1?period=custom&from=2026-06-15&to=2026-06-01"), "Last 7 days");
-
-    // A period with nothing in it points at the set-up page instead of drawing an empty chart.
-    page = await body("/sites/1?period=yesterday");
-    has(page, "Nothing recorded for this period yet", 'href="/sites/1/setup"');
-    expect(page).not.toContain("chart-data");
+    page = await body("/sites/1?period=custom&from=2026-06-01&to=2026-06-15&f=country:GB&measure=views");
+    has(page, '<span class="range num">1 to 15 Jun 2026</span>', '<input type="date" name="from" value="2026-06-01" required>', '<input type="date" name="to" value="2026-06-15" required>',
+      '<input type="hidden" name="f" value="country:GB">', '<input type="hidden" name="measure" value="views">', "from=2026-06-01&amp;measure=views&amp;period=custom&amp;to=2026-06-15",
+      '<a href="/sites/1?f=country%3AGB&amp;from=2026-06-01&amp;measure=views&amp;period=custom&amp;to=2026-06-15" aria-current="true">Custom range</a>');
+    has(await body("/sites/1?period=custom&from=2026-06-15&to=2026-06-01"), '<a href="/sites/1?period=7d" aria-current="true">Last 7 days</a>');
   });
 
-  it("serves the parts of a page on their own", async () => {
-    const { body, get } = await setup();
-    const city = await body("/sites/1/panel?dim=city&period=today");
-    has(city, "Nothing recorded");
-    expect(city, "an empty location breakdown carries no credit").not.toContain("Geo credit");
-    expect(await body("/sites/1/panel?dim=country&period=today")).toContain("Geo credit");
-    expect(await body("/sites/1/panel?dim=browser&period=today")).not.toContain("Geo credit");
+  it("charts the measure that is chosen", async () => {
+    const { body } = await setup();
+    let page = await body("/sites/1?period=today");
+    // Visitors unless another is asked for; each of the five tiles is a link that chooses its own.
+    has(page, '<a class="tile blue" href="/sites/1?period=today" aria-current="true">', '<h2 id="chart-title">Visitors per hour</h2>', '<i class="c-blue"></i>This period',
+      '<a class="tile ink" href="/sites/1?measure=visits&amp;period=today">', '<a class="tile red" href="/sites/1?measure=views&amp;period=today">',
+      '<a class="tile neutral" href="/sites/1?measure=bounce&amp;period=today">', '<a class="tile neutral" href="/sites/1?measure=duration&amp;period=today">');
+    expect(page.match(/class="tile [a-z]+" href="[^"]*" aria-current/g)).toHaveLength(1);
+    for (const [measure, title, colour, value] of [["visits", "Visits per hour", "ink", "2 visits"], ["views", "Page views per hour", "red", "3 page views"],
+      ["bounce", "Bounce rate per hour", "mid", "50% bounce rate"], ["duration", "Visit duration per hour", "mid", "30s visit duration"]] as const) {
+      page = await body(`/sites/1?period=today&measure=${measure}`);
+      has(page, `<h2 id="chart-title">${title}</h2>`, `<i class="c-${colour}"></i>This period`, `<pattern id="h-${colour}"`, `data-now="${value}`);
+      expect(page.match(/class="tile [a-z]+" href="[^"]*" aria-current/g), measure).toEqual([`class="tile ${measure === "visits" ? "ink" : measure === "views" ? "red" : "neutral"}" href="/sites/1?measure=${measure}&amp;period=today" aria-current`]);
+      // The choice is carried by every link that keeps the view.
+      has(page, `href="/sites/1?measure=${measure}&amp;period=30d"`, `f=path%3A%2Fpricing&amp;measure=${measure}&amp;period=today`, `hx-get="/sites/1/panel?dim=entry&amp;measure=${measure}&amp;period=today"`);
+    }
+    has(await body("/sites/1?period=today&measure=nonsense"), '<h2 id="chart-title">Visitors per hour</h2>');
+  });
 
-    let page = await body("/sites/1/panel?dim=channel&period=today");
-    has(page, "Search", "Direct", 'aria-pressed="true"', 'aria-pressed="false"', 'style="width: 100.0%"');
+  it("draws the chart without script, with its figures as a table", async () => {
+    const { body } = await setup();
+    const page = await body("/sites/1?period=today");
+    // One place for each hour of the day. Those to come are left blank, and said to be so.
+    expect(page.match(/<rect class="slot"/g)).toHaveLength(24);
+    has(page, 'data-label="14:00 to 14:30 (this hour, so far)" data-now="2 visitors · 3 page views" data-prev="yesterday, up to 14:30: 0"',
+      'data-label="15:00 to 16:00" data-now="still to come" data-prev=""', "15:00 onwards: still to come", '<line class="future"',
+      "Today up to 14:30. Hours still to come are left blank. Point at an hour, or use the arrow keys, for its values.",
+      "<span><i class=\"prev\"></i>Yesterday, up to 14:30</span>", '<span><i class="hatch c-blue"></i>This hour so far</span>');
+    // One bar is drawn: the hour that has something in it, hatched because it is not over.
+    expect(page.match(/<rect class="cur [^"]*"/g)).toEqual(['<rect class="cur h-blue"']);
+    has(page, 'style="fill:url(#h-blue)"', 'id="chart" tabindex="0" role="group"');
+    // The same figures as a table, behind a control that needs no script.
+    has(page, '<details class="astable"><summary><span class="closed">Show as a table</span>', '<th scope="col">Hour</th><th scope="col" class="r">Visitors, this period</th><th scope="col" class="r">Visitors, yesterday, up to 14:30</th>',
+      '<tr><td>14:00 to 14:30 (this hour, so far)</td><td class="r num">2</td><td class="r num">0</td></tr>',
+      '<tr><td>23:00 to 00:00</td><td class="r num">still to come</td><td class="r num"></td></tr>');
+    expect(page.match(/<tr><td>\d\d:00 to /g)).toHaveLength(24);
+
+    const week = await body("/sites/1");
+    has(week, '<h2 id="chart-title">Visitors per day</h2>', 'data-label="Mon 15 Jun (today, so far)"', "<span><i class=\"prev\"></i>7 days before</span>", "Today so far",
+      '<th scope="col">Day</th>', "9 to 15 Jun 2026. Point at a day, or use the arrow keys, for its values.");
+    expect(week.match(/<rect class="slot"/g)).toHaveLength(7);
+    const year = await body("/sites/1?period=12m");
+    has(year, '<h2 id="chart-title">Visitors per month</h2>', 'data-label="Jun 2026 (this month, so far)"', '<th scope="col">Month</th>');
+    expect(year.match(/<rect class="slot"/g)).toHaveLength(13);
+  });
+
+  it("serves the parts of a page on their own to htmx, and as whole pages to a browser", async () => {
+    const { body, get, part } = await setup();
+    const city = await part("/sites/1/panel?dim=city&period=today");
+    has(city, "Nothing recorded in this period.");
+    expect(city, "an empty location breakdown carries no credit").not.toContain("Geo credit");
+    expect(await part("/sites/1/panel?dim=country&period=today")).toContain("Geo credit");
+    expect(await part("/sites/1/panel?dim=browser&period=today")).not.toContain("Geo credit");
+
+    let page = await part("/sites/1/panel?dim=channel&period=today");
+    has(page, "Search", "Direct", 'aria-selected="true" tabindex="0" hx-get="/sites/1/panel?dim=channel&amp;period=today"', 'aria-selected="false"', 'style="width:100.0%"');
     expect(page, "a panel is a fragment, not a whole page").not.toContain("<html");
-    has(await body("/sites/1/panel?dim=entry&period=today"), "Entry page", "Visits", 'title="Show only /"');
-    has(await body("/sites/1/panel?dim=screen&period=today&all=1"), "Extra large (1280 to 1535 px)", "f=screen%3Axl");
-    // Dimensions without a card of their own can still be listed.
-    has(await body("/sites/1/panel?dim=host&period=today"), "Unknown");
+    has(await part("/sites/1/panel?dim=entry&period=today"), "<span>Entry page</span><span>Visitors</span><span>Visits</span>", 'href="/sites/1?f=path%3A%2F&amp;period=today"');
+    has(await part("/sites/1/panel?dim=screen&period=today&all=1"), "Extra large (1280 to 1535 px)", "f=screen%3Axl");
+    // Dimensions without a panel of their own can still be listed.
+    has(await part("/sites/1/panel?dim=host&period=today"), "Unknown");
     expect((await get("/sites/1/panel?dim=visitor")).status).toBe(400);
     expect((await get("/sites/1/panel")).status).toBe(400);
+    // Opened in a browser, the same address is a page.
+    page = await body("/sites/1/panel?dim=channel&period=today");
+    has(page, "<!doctype html>", "<title>Demo &lt;site&gt; · Sources · goodwill</title>", '<section class="panel solo" id="p-sources"', "Search", 'href="/sites/1?period=today">Back to the overview</a>');
 
-    page = await body("/sites/1/event?name=signup&period=today");
-    has(page, "Properties of “signup”", "seats", "Total <strong>3</strong>", "&lt;b&gt;pro&lt;/b&gt;", "in 1 events");
+    page = await part("/sites/1/event?name=signup&period=today");
+    has(page, "<h2>Event properties</h2>", "Sent with “signup”.", '<h3>seats <span class="sub">a number, in 1 event</span></h3>', '<b class="num">3</b><span>Total</span>',
+      '<h3>plan <span class="sub">in 1 event</span></h3>', '<span class="lab">&lt;b&gt;pro&lt;/b&gt;</span>');
     expect(page).not.toContain("<b>pro</b>");
-    has(await body("/sites/1/event?name=nothing&period=today"), "This event was sent without properties in this period.");
-
-    page = await body("/sites/1/realtime");
-    has(page, "Demo &lt;site&gt; · Realtime", "Visitors in the last 5 minutes", "Latest activity", "signup", 'hx-trigger="every 5s"',
-      'hx-get="/sites/1/realtime/data"', "Geo credit", '<td class="time">14:20:00</td>', "<span>14:01</span><span>14:30</span>", 'data-tip="14:20 · 2"');
-    page = await body("/sites/1/realtime/data");
-    has(page, "Page views and events per minute", "Busiest minute: 2.");
     expect(page).not.toContain("<html");
+    has(await part("/sites/1/event?name=nothing&period=today"), "This event was sent without properties in this period.");
+    // The address of an event's properties, opened directly, is a whole page in the same dress.
+    page = await body("/sites/1/event?name=signup&period=today");
+    has(page, "<!doctype html>", 'href="/static/app.css"', "<title>Demo &lt;site&gt; · Event properties · goodwill</title>", '<section class="panel solo" id="p-props" aria-label="Event properties">',
+      "Sent with “signup”.", '<b class="num">3</b><span>Total</span>', 'href="/sites/1?event=signup&amp;period=today">Back to the overview</a>', '<a href="/sites/1" aria-current="page">Overview</a>');
+    // On the overview, asking for an event puts its properties in the page and marks its button.
+    page = await body("/sites/1?period=today&event=signup");
+    has(page, '<section class="panel" id="p-props" aria-label="Event properties"><h2>Event properties</h2>', "Sent with “signup”.", '<b class="num">3</b><span>Total</span>',
+      'hx-swap="innerHTML" aria-current="true">Properties<span class="sr"> of signup</span>');
+    expect(page).not.toContain('hx-trigger="load"');
   });
 
-  it("shows the tracking snippet and the site's settings", async () => {
-    const { body, sites } = await setup();
-    let page = await body("/sites/1/setup");
-    expect(page).not.toContain("Geo credit");
-    has(page, '&lt;script defer src="https://stats.example.com/script.js" data-website-id="', "One day at a time", "example.com",
-      "Europe/London", "Full address and browser", "Not set", 'managed on the <a href="/settings">Settings</a> page');
-    expect(page).not.toContain("goodwill site");
-    expect(page).not.toContain("the address you are using now");
-    await sites.newIngestKey(1);
-    expect(await body("/sites/1/setup")).toContain("<td>Set</td>");
+  it("shows the last half hour, and refreshes its parts", async () => {
+    const { body, part } = await setup();
+    let page = await body("/sites/1/realtime");
+    has(page, "<title>Demo &lt;site&gt; · Realtime · goodwill</title>", '<a href="/sites/1/realtime" aria-current="page">Realtime</a>',
+      "Updates every 5 seconds", 'Last updated <span class="num" id="rt-clock">14:30:00</span>', 'id="rt-pause" aria-pressed="false" data-script hidden>Pause</button>',
+      '<div id="rt-poll" hx-get="/sites/1/realtime/data" hx-trigger="every 5s" hx-swap="none"></div>',
+      '<span class="t">Visitors</span><span class="v num">0</span><span class="c">in the last 5 minutes</span>',
+      '<span class="t">Page views and events</span><span class="v num">4</span><span class="c">in the last 30 minutes</span>',
+      "at most 2 in a minute", "<span>14:01</span><span>tallest bar: 2</span><span>14:30, now</span>", "Latest activity",
+      '<span class="num">14:21:00</span><span>Event: signup</span><span>/pricing</span><span class="d">United Kingdom</span>', "<span>Page view</span>", "Geo credit",
+      // The same figures as a table.
+      '<tr><td class="num">14:20</td><td class="r num">2</td></tr>', '<details class="astable">');
+    expect(page.match(/<div class="bars" role="img"[^>]*>(<b[^>]*><\/b>){30}<\/div>/)).not.toBeNull();
+    // What is fetched every few seconds replaces each part by its id, and is not a page.
+    page = await part("/sites/1/realtime/data");
+    for (const id of ["rt-tiles", "rt-chart", "rt-table", "rt-act", "rt-clock"]) has(page, `id="${id}"`);
+    expect(page.match(/hx-swap-oob="true"/g)).toHaveLength(5);
+    expect(page).not.toContain("<html");
+    expect(page).not.toContain("rt-pause");
+  });
 
-    // With no address configured, the one this request came to is offered.
-    const other = await setup({});
-    page = await other.body("/sites/1/setup");
-    has(page, "http://dash.example.com/script.js", "<code>http://dash.example.com</code> is the address you are using now");
-    expect(saltLabel("week")).toBe("One week at a time");
-    expect(saltLabel("3d")).toBe("3 days at a time");
+  it("waits for the first visit of a site that has had none", async () => {
+    const { body, sites, db } = await setup();
+    const fresh = await sites.create({ name: "Fresh", timezone: "UTC", domains: ["fresh.example.com"] });
+    let page = await body(`/sites/${fresh.id}?period=30d`);
+    has(page, "<h2>Waiting for the first visit</h2>", "Fresh was added on 15 Jun 2026 and nothing has been recorded yet.", "every page of fresh.example.com",
+      "No events have arrived yet. Last checked at 13:30.", `<a class="btn" href="/sites/${fresh.id}">Check again</a>`, `<a href="/sites/${fresh.id}/setup">Open setup and settings</a>`,
+      `&lt;script defer src=&quot;https://stats.example.com/script.js&quot; data-website-id=&quot;${fresh.publicId}&quot;&gt;&lt;/script&gt;`, 'data-copy="snippet" hidden>Copy</button>',
+      `<a href="/sites/${fresh.id}?period=30d" aria-current="true">Fresh</a>`);
+    for (const absent of ['class="tiles"', 'id="chart"', 'class="panels"', "No filters"]) expect(page, absent).not.toContain(absent);
+    // One event, however old, and the page is the usual one: a period with nothing in it says so panel by panel.
+    await insert(db, { site_id: fresh.id, ts: NOW - 90 * 86400, local_day: 20260317, local_hour: 13, kind: 1, visitor: "x", visit: "x", path: "/" });
+    page = await body(`/sites/${fresh.id}?period=30d`);
+    expect(page).not.toContain("Waiting for the first visit");
+    has(page, 'class="tiles"', 'id="chart"');
+    expect(page.split("Nothing recorded in this period.")).toHaveLength(6);
+    has(page, "Choose “Properties” beside an event to see what was sent with it.");
   });
 
   it("shows no credit when none is configured", async () => {
@@ -192,12 +296,21 @@ describe("dashboard pages", () => {
     expect(await body("/sites/1/realtime")).not.toContain('class="credit"');
   });
 
-  it("answers 404 for what is not there, and sets the headers", async () => {
+  it("answers 404 with a page for what is not there, and sets the headers", async () => {
     const { get } = await setup();
     for (const path of ["/sites/999", "/sites/abc", "/sites/1.5", "/sites/999/panel?dim=path", "/sites/999/event?name=x", "/sites/999/realtime",
-      "/sites/999/realtime/data", "/sites/999/setup", "/nope", "/sites/1/nope"]) {
+      "/sites/999/realtime/data", "/sites/1/nope"]) {
       expect((await get(path)).status, path).toBe(404);
     }
+    const missing = await get("/sites/999");
+    const page = await missing.text();
+    has(page, "<!doctype html>", '<div class="code">Not found</div>', "<h1>There is nothing at this address</h1>", "The page may have moved, or the site may have been removed.",
+      '<a class="btn" href="/">Go to sites</a>', "Signed in as admin");
+    expect(page).not.toContain("Try again");
+    expect(missing.headers.get("Cache-Control")).toBe("no-store");
+    // A part of a page that is not there is a word, not a page inside a page.
+    const partial = await get("/sites/999/panel?dim=path", { "HX-Request": "true" });
+    expect([partial.status, await partial.text()]).toEqual([404, "not found\n"]);
     const r = await get("/sites/1");
     expect(r.headers.get("Content-Security-Policy")).toContain("default-src 'self'");
     expect(r.headers.get("Cache-Control")).toBe("no-store");
@@ -208,11 +321,16 @@ describe("dashboard pages", () => {
 
   it("offers the layout to other pages", async () => {
     const out = String(await page({ title: "Sign <in>", config: baseConfig, body: html`<p>${"a & b"}</p>` }));
-    has(out, "<!doctype html>", "<title>Sign &lt;in&gt; · goodwill</title>", "<p>a &amp; b</p>", '<a class="brand" href="/">goodwill</a>');
+    has(out, "<!doctype html>", "<title>Sign &lt;in&gt; · goodwill</title>", "<p>a &amp; b</p>", '<a class="brand" href="/"><i></i>goodwill</a>', '<main>\n<div class="wrap">');
     expect(out).not.toContain("<form");
+    expect(out).not.toContain("Signed in as");
     // A body that is still being put together is waited for.
     const later = String(await page({ title: "t", config: baseConfig, body: Promise.resolve(html`<p>later</p>`) }));
     has(later, "<p>later</p>", "</html>");
+    // A page that fills the window has no top bar and lays itself out.
+    const bleed = String(await page({ title: "t", config: baseConfig, bleed: true, body: html`<p>all</p>` }));
+    has(bleed, "<main>\n<p>all</p>");
+    expect(bleed).not.toContain('class="brand"');
   });
 });
 
@@ -276,7 +394,7 @@ describe("periods", () => {
     expect(p("period=yesterday", "Europe/London", at("2026-10-25T23:30:00Z")).end).toBe(at("2026-10-24T23:00:00Z"));
   });
 
-  it("fill the chart with one point per hour or day across a clock change", async () => {
+  it("fill the chart with one bar per hour or day across a clock change", async () => {
     const db = openDb(":memory:");
     const row = (ts: number, local_day: number, local_hour: number, visitor: string) =>
       insert(db, { site_id: 1, ts, local_day, local_hour, kind: 1, visitor, visit: visitor, path: "/" });
@@ -284,47 +402,103 @@ describe("periods", () => {
     await row(at("2026-03-29T01:30:00Z"), 20260329, 2, "b"); // 02:30 on the clock: 01:00 to 02:00 did not happen
     await row(at("2026-03-29T22:30:00Z"), 20260329, 23, "c");
     await row(at("2026-03-28T12:00:00Z"), 20260328, 12, "a");
+    const chartOf = async (period: Period, now: number, measure: Measure = "views") =>
+      buildChart(period, measure, now, await measures(db, periodQuery(period, 1, []), bucketOf(period), true), []);
 
     const spring = p("period=today", "Europe/London", at("2026-03-29T12:00:00Z"));
-    let got = await filledSeries(db, periodQuery(spring, 1, []), spring);
-    expect(got.chart.x).toHaveLength(23);
-    expect(got.rows.map((r) => r.label).slice(0, 3)).toEqual(["Sun 29 Mar, 00:00", "Sun 29 Mar, 02:00", "Sun 29 Mar, 03:00"]);
-    expect(got.rows.at(-1)!.label).toBe("Sun 29 Mar, 23:00");
-    expect(got.chart.views.slice(0, 3)).toEqual([1, 1, 0]);
-    expect(got.chart.views.at(-1)).toBe(1);
-    expect(got.chart).toMatchObject({ hourly: true, timezone: "Europe/London" });
+    let got = await chartOf(spring, at("2026-03-30T12:00:00Z"));
+    expect(got.bars).toHaveLength(23);
+    expect(got.bars.map((b) => b.label).slice(0, 3)).toEqual(["00:00 to 02:00", "02:00 to 03:00", "03:00 to 04:00"]);
+    expect(got.bars.at(-1)!.label).toBe("23:00 to 00:00");
+    expect(got.bars.map((b) => b.cur).slice(0, 3)).toEqual([1, 1, 0]);
+    expect(got.bars.at(-1)!.cur).toBe(1);
+    expect([got.title, got.unitColumn, got.futureFrom, got.partialLabel]).toEqual(["Page views per hour", "Hour", -1, ""]);
 
     const week = p("", "Europe/London", at("2026-04-01T09:00:00Z"));
-    got = await filledSeries(db, periodQuery(week, 1, []), week);
-    expect(got.rows.map((r) => r.label)).toEqual(["Thu 26 Mar 2026", "Fri 27 Mar 2026", "Sat 28 Mar 2026", "Sun 29 Mar 2026", "Mon 30 Mar 2026", "Tue 31 Mar 2026", "Wed 1 Apr 2026"]);
-    expect(got.chart.views).toEqual([0, 0, 1, 3, 0, 0, 0]);
-    expect(got.chart.visitors).toEqual([0, 0, 1, 3, 0, 0, 0]);
-    // Every point is a local midnight, so one step is an hour short.
-    expect(got.chart.x.map((t) => local(t, "Europe/London").hour)).toEqual([0, 0, 0, 0, 0, 0, 0]);
-    expect(got.chart.x.slice(1).map((t, i) => t - got.chart.x[i]!)).toEqual([86400, 86400, 86400, 82800, 86400, 86400]);
+    got = await chartOf(week, at("2026-04-02T09:00:00Z"));
+    expect(got.bars.map((b) => b.label)).toEqual(["Thu 26 Mar", "Fri 27 Mar", "Sat 28 Mar", "Sun 29 Mar", "Mon 30 Mar", "Tue 31 Mar", "Wed 1 Apr"]);
+    expect(got.bars.map((b) => b.cur)).toEqual([0, 0, 1, 3, 0, 0, 0]);
+    expect((await chartOf(week, at("2026-04-02T09:00:00Z"), "visitors")).bars.map((b) => b.cur)).toEqual([0, 0, 1, 3, 0, 0, 0]);
+    expect(got.xTicks.map((t) => t.label)).toEqual(["26 Mar", "27 Mar", "28 Mar", "29 Mar", "30 Mar", "31 Mar", "1 Apr"]);
 
     const autumn = p("period=today", "Europe/London", at("2026-10-25T12:00:00Z"));
-    got = await filledSeries(db, periodQuery(autumn, 1, []), autumn);
-    expect(got.chart.x).toHaveLength(25);
-    expect(got.rows.map((r) => r.label).slice(0, 4)).toEqual(["Sun 25 Oct, 00:00", "Sun 25 Oct, 01:00", "Sun 25 Oct, 01:00", "Sun 25 Oct, 02:00"]);
+    got = await chartOf(autumn, at("2026-10-26T12:00:00Z"));
+    expect(got.bars).toHaveLength(25);
+    expect(got.bars.map((b) => b.label).slice(0, 4)).toEqual(["00:00 to 01:00", "01:00 to 01:00", "01:00 to 02:00", "02:00 to 03:00"]);
 
-    // The overview's two weeks of page views are counted by the same local days.
+    // Two days by the hour say which day each hour belongs to.
+    const two = p("period=custom&from=2026-03-28&to=2026-03-29", "Europe/London", at("2026-04-01T09:00:00Z"));
+    got = await chartOf(two, at("2026-04-01T09:00:00Z"));
+    expect(got.bars).toHaveLength(47);
+    expect([got.bars[12]!.label, got.bars[12]!.cur]).toEqual(["Sat 28 Mar, 12:00 to 13:00", 1]);
+
+    // The list of sites counts its two weeks of page views by the same local days.
     const site = { id: 1, name: "s", timezone: "Europe/London" } as Parameters<typeof siteCard>[1];
     const card = await siteCard(db, site, at("2026-04-01T09:00:00Z"));
-    expect([card.views, card.visitors, card.total]).toEqual([0, 0, 4]);
-    expect(String(card.spark)).toContain("<polyline");
+    expect([card.views, card.visitors, card.total, card.since]).toEqual([0, 0, 4, "19 Mar"]);
+    expect(card.days.map((d) => d.count)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 0, 0, 0]);
+    expect(card.days[10]!.height).toBe(100);
+  });
+
+  it("leave hours and days that have not begun blank, and mark the one still filling", () => {
+    const today = p("period=today");
+    const some = [{ day: 20260615, hour: 9, views: 5, visitors: 4, visits: 4, bounces: 1, duration: 120 }];
+    const before = [{ day: 20260614, hour: 9, views: 2, visitors: 2, visits: 2, bounces: 2, duration: 0 }, { day: 20260614, hour: 20, views: 9, visitors: 9, visits: 9, bounces: 0, duration: 0 }];
+    let c = buildChart(today, "visitors", NOW, some, before);
+    // It is 14:30: hours up to 14:00 have a figure, even if it is nothing; later ones have none at all.
+    expect(c.bars.map((b) => b.cur)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, ...new Array(9).fill(null)]);
+    expect(c.bars.map((b) => b.partial).indexOf(true)).toBe(14);
+    expect([c.futureFrom, c.futureLabel, c.partialLabel, c.prevLabel]).toEqual([15, "15:00 onwards: still to come", "This hour so far", "Yesterday, up to 14:30"]);
+    // Yesterday is shown only as far as today has got: its evening is left out, not drawn as nothing.
+    expect(c.bars.map((b) => b.prev)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, ...new Array(9).fill(null)]);
+    expect(c.bars[20]!.readout).toBe("still to come");
+    expect(c.xTicks.filter((t) => t.strong).map((t) => [t.i, t.label])).toEqual([[14, "now"]]);
+    // A day that is over has every hour, and the whole of the day before beside it.
+    c = buildChart(p("period=yesterday"), "visitors", NOW, before, []);
+    expect(c.bars.every((b) => b.cur !== null && b.prev !== null && !b.partial)).toBe(true);
+    expect([c.futureFrom, c.partialLabel, c.prevLabel, c.bars[20]!.cur]).toEqual([-1, "", "The day before", 9]);
+    // By the day: today is the bar still filling, and nothing is to come.
+    c = buildChart(p("period=30d"), "bounce", NOW, [{ day: 20260615, hour: -1, views: 5, visitors: 4, visits: 4, bounces: 1, duration: 120 }], []);
+    expect(c.bars).toHaveLength(30);
+    expect([c.bars[29]!.partial, c.bars[29]!.cur, c.bars[29]!.readout, c.futureFrom, c.partialLabel]).toEqual([true, 25, "25% bounce rate · 4 visitors · 5 page views", -1, "Today so far"]);
+    expect([c.top, c.yTicks.map((t) => t.label)]).toEqual([30, ["0%", "10%", "20%", "30%"]]);
+    // Time is marked in minutes, counts in round numbers.
+    c = buildChart(p("period=30d"), "duration", NOW, [{ day: 20260615, hour: -1, views: 5, visitors: 4, visits: 4, bounces: 1, duration: 600 }], []);
+    expect([c.bars[29]!.cur, c.yTicks.map((t) => t.label)]).toEqual([150, ["0m", "1m", "2m", "3m"]]);
+    c = buildChart(p("period=30d"), "views", NOW, [{ day: 20260610, hour: -1, views: 1730, visitors: 4, visits: 4, bounces: 1, duration: 600 }], []);
+    expect([c.top, c.yTicks.map((t) => t.label)]).toEqual([2000, ["0", "500", "1,000", "1,500", "2,000"]]);
+    // More than a quarter is drawn by the month, in the months of the calendar.
+    expect(bucketOf(p("period=90d"))).toBe("day");
+    c = buildChart(p("period=12m"), "views", NOW, [{ day: 20260600, hour: -1, views: 7, visitors: 4, visits: 4, bounces: 1, duration: 600 }], [{ day: 20250600, hour: -1, views: 3, visitors: 1, visits: 1, bounces: 1, duration: 0 }]);
+    expect(c.bars.map((b) => b.label)).toEqual(["Jun 2025", "Jul 2025", "Aug 2025", "Sep 2025", "Oct 2025", "Nov 2025", "Dec 2025", "Jan 2026", "Feb 2026", "Mar 2026", "Apr 2026", "May 2026", "Jun 2026 (this month, so far)"]);
+    expect([c.bars[12]!.cur, c.bars[12]!.prev, c.bars[12]!.partial]).toEqual([7, 3, true]);
+  });
+
+  it("say what dates they cover", () => {
+    expect(rangeText(p("period=today"), NOW)).toBe("Mon 15 Jun 2026, up to 14:30");
+    expect(rangeText(p("period=yesterday"), NOW)).toBe("Sun 14 Jun 2026");
+    expect(rangeText(p("period=30d"), NOW)).toBe("17 May to 15 Jun 2026");
+    expect(rangeText(p("period=custom&from=2026-06-01&to=2026-06-09"), NOW)).toBe("1 to 9 Jun 2026");
+    expect(rangeText(p("period=12m"), NOW)).toBe("16 Jun 2025 to 15 Jun 2026");
+    expect([running(p("period=today"), NOW), running(p("period=30d"), NOW), running(p("period=yesterday"), NOW)]).toEqual([true, true, false]);
   });
 
   it("read filters and write query strings as the Go edition does", () => {
     const q = new URLSearchParams("f=path:/a+b&f=country:GB&f=path:/x&f=nope:1&f=event:&f=novalue&f=referrer:a:b");
     const filters = parseFilters(q);
     expect(filters).toEqual([{ dim: "path", value: "/a b" }, { dim: "country", value: "GB" }, { dim: "referrer", value: "a:b" }]);
-    const today = p("period=today");
-    expect(queryString(today, filters)).toBe("f=path%3A%2Fa+b&f=country%3AGB&f=referrer%3Aa%3Ab&period=today");
-    expect(queryString(today, filters, "path", "")).toBe("f=country%3AGB&f=referrer%3Aa%3Ab&period=today");
-    expect(queryString(today, filters, "country", "(none)")).toBe("f=path%3A%2Fa+b&f=referrer%3Aa%3Ab&f=country%3A%28none%29&period=today");
-    expect(queryString(p("period=custom&from=2026-06-01&to=2026-06-15"), [])).toBe("from=2026-06-01&period=custom&to=2026-06-15");
+    const view: View = { p: p("period=today"), filters, measure: "visitors", event: "" };
+    expect(viewQuery(view)).toBe("f=path%3A%2Fa+b&f=country%3AGB&f=referrer%3Aa%3Ab&period=today");
+    expect(viewQuery(view, { dim: "path", value: "" })).toBe("f=country%3AGB&f=referrer%3Aa%3Ab&period=today");
+    expect(viewQuery(view, { dim: "country", value: "(none)" })).toBe("f=path%3A%2Fa+b&f=referrer%3Aa%3Ab&f=country%3A%28none%29&period=today");
+    expect(viewQuery(view, { noFilters: true })).toBe("period=today");
+    // The measure and the event whose properties are open travel with the rest, unless they are the usual ones.
+    expect(viewQuery({ ...view, filters: [], measure: "bounce", event: "sign up" })).toBe("event=sign+up&measure=bounce&period=today");
+    expect(viewQuery({ ...view, filters: [], measure: "bounce", event: "x" }, { measure: "visitors", event: "" })).toBe("period=today");
+    expect(viewQuery({ ...view, filters: [], p: p("period=custom&from=2026-06-01&to=2026-06-15") })).toBe("from=2026-06-01&period=custom&to=2026-06-15");
     expect(encodeQuery([["period", "7d"], ["f", "path:/é'(x)*~!&=?#"]])).toBe("f=path%3A%2F%C3%A9%27%28x%29%2A~%21%26%3D%3F%23&period=7d");
+    expect(parseMeasure(new URLSearchParams("measure=duration"))).toBe("duration");
+    expect(parseMeasure(new URLSearchParams("measure=toString"))).toBe("visitors");
   });
 
   it("explain how visitors add up over a long period", () => {
@@ -363,10 +537,29 @@ describe("formatting", () => {
     expect(delta(5, 0, true).delta).toBe("");
   });
 
-  it("draws the trend line", () => {
-    const flat = String(sparkline(new Array(14).fill(0)));
-    has(flat, '<svg class="spark" viewBox="0 0 120 28" width="120" height="28" aria-hidden="true">', 'points="4.0,24.0 12.6,24.0 ', '<circle cx="116.0" cy="24.0" r="4"/>');
-    const rising = String(sparkline([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 16]));
-    has(rising, "4.0,24.0 12.6,22.8 21.2,21.5 ", '<circle cx="116.0" cy="4.0" r="4"/>');
+  it("says how the headline numbers changed, and whether that is for the better", () => {
+    const site = { id: 1 } as Site;
+    const view: View = { p: parsePeriod(new URLSearchParams("period=30d"), "UTC", NOW), filters: [], measure: "views", event: "" };
+    const cur = { views: 300, visitors: 127, visits: 100, bounces: 41, duration: 5000 };
+    const prev = { views: 200, visitors: 100, visits: 100, bounces: 40, duration: 6000 };
+    const got = tiles(site, view, cur, prev);
+    expect(got.map((t) => [t.key, t.value, t.change, t.dir, t.verdict])).toEqual([
+      ["visitors", "127", "up 27%", "up", ""], ["visits", "100", "no change", "flat", ""], ["views", "300", "up 50%", "up", ""],
+      // More bounces are worse though the number went up; shorter visits are worse.
+      ["bounce", "41%", "up 1 point", "up", "worse"], ["duration", "50s", "down 17%", "down", "worse"],
+    ]);
+    expect(got.map((t) => t.chosen)).toEqual([false, false, true, false, false]);
+    expect(got.map((t) => t.colour)).toEqual(["blue", "ink", "red", "neutral", "neutral"]);
+    const better = tiles(site, view, { ...cur, bounces: 30, duration: 9000 }, prev);
+    expect(better.slice(3).map((t) => [t.change, t.verdict])).toEqual([["down 10 points", "better"], ["up 50%", "better"]]);
+    // The bounce rate changes by points, not by a percentage of a percentage.
+    expect(pointsChange({ ...cur, bounces: 40 }, prev)).toEqual({ change: "no change", dir: "flat" });
+    // Nothing before, nothing to compare with.
+    expect(tiles(site, view, cur, { views: 0, visitors: 0, visits: 0, bounces: 0, duration: 0 }).map((t) => t.change)).toEqual(["", "", "", "", ""]);
+    expect(valueLabel("country", "GB")).toBe("United Kingdom");
+    expect(valueLabel("country", "HK")).toBe("Hong Kong");
+    expect(valueLabel("country", "not a country")).toBe("not a country");
+    expect(valueLabel("device", "mobile")).toBe("Phone");
+    expect(valueLabel("path", "")).toBe("Unknown");
   });
 });

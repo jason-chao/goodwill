@@ -1,7 +1,5 @@
 // How numbers are written on the dashboard. The Go edition is the reference: the same number is written the
 // same way by both.
-import { raw } from "hono/html";
-import type { HtmlEscapedString } from "hono/utils/html";
 
 /**
  * x with a fixed number of decimals, as Go's %.Nf writes it. JavaScript's toFixed differs in one case: a
@@ -52,24 +50,4 @@ export function formatDuration(seconds: number): string {
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.trunc(s / 60)}m ${two(s % 60)}s`;
   return `${Math.trunc(s / 3600)}h ${two(Math.trunc((s % 3600) / 60))}m`;
-}
-
-/**
- * A small trend line. It has no axis: the overview shows the numbers beside it, and the site page has the
- * full chart.
- */
-export function sparkline(values: number[]): HtmlEscapedString {
-  const w = 120, h = 28, pad = 4;
-  const peak = Math.max(0, ...values);
-  const pts: string[] = [];
-  let lastX = 0, lastY = 0;
-  values.forEach((v, i) => {
-    const x = pad + (i / (values.length - 1)) * (w - 2 * pad);
-    const y = peak > 0 ? h - pad - (v / peak) * (h - 2 * pad) : h - pad;
-    pts.push(`${fixed(x, 1)},${fixed(y, 1)}`);
-    lastX = x; lastY = y;
-  });
-  // Built from numbers only, so there is nothing in it to escape.
-  return raw(`<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">` +
-    `<polyline points="${pts.join(" ")}" fill="none"/><circle cx="${fixed(lastX, 1)}" cy="${fixed(lastY, 1)}" r="4"/></svg>`);
 }

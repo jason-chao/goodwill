@@ -13,7 +13,7 @@ goodwill is a single program with a built-in database. It has no other services 
 
 ## Two editions
 
-goodwill comes in two editions that live side by side in this repository. They accept the same requests, keep events in the same tables, show the same dashboard, and are held to the same [shared test cases](spec/).
+goodwill comes in two editions that live side by side in this repository. They accept the same requests, keep events in the same tables, count the same numbers on their dashboards, and are held to the same [shared test cases](spec/). The TypeScript edition's dashboard has a newer design, which the Go edition will follow.
 
 | | [Go edition](go/) | [TypeScript edition](ts/) |
 |---|---|---|

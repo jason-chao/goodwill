@@ -5,15 +5,19 @@ import { openDb } from "../src/core/sqlite.ts";
 import { sitesOf } from "../src/core/sites.ts";
 import { zoned } from "../src/core/time.ts";
 import type { Config, Db, Param, Site } from "../src/core/types.ts";
-import { breakdown, dailyViews, dimensions, eventProps, series, stats, type Query } from "../src/dashboard/query.ts";
+import { breakdown, dailyViews, dimensions, eventProps, measures, series, stats, type Query } from "../src/dashboard/query.ts";
 import { dashboardRoutes } from "../src/dashboard/routes.ts";
-import { buildSummaries, clearSummaries, planSummary, readBreakdown, readDailyViews, readEventProps, readSeries, readStats } from "../src/dashboard/summary.ts";
+import {
+  buildSummaries, clearSummaries, planSummary, readBreakdown, readDailyViews, readEventProps, readMeasures, readMeasuresUntil, readSeries, readStats, readStatsUntil,
+} from "../src/dashboard/summary.ts";
 
 const TZ = "Europe/London";
 const at = (iso: string) => Date.parse(iso) / 1000;
 // The events of spec/dashboard-events.json run from 27 to 31 March 2026, London time.
 const AFTER = at("2026-04-02T12:00:00Z");
 const MIDWAY = at("2026-03-29T12:00:00Z");
+// The last day with events, at 13:00 in London: periods ending today are still running.
+const LAST = at("2026-03-31T12:00:00Z");
 const config: Config = { version: "test", host: "server", secret: "s", secureCookies: false, eventsPerMinute: 0, maxBodyBytes: 65536 };
 
 type EventRow = Record<string, string | number | null | undefined>;
@@ -64,6 +68,12 @@ async function compareEverything(db: Db, site: Site, now: number) {
       expect(await readStats(db, q, plan), `stats ${label}`).toEqual(await stats(db, q));
       expect(await readSeries(db, q, false, plan), `series ${label}`).toEqual(await series(db, q, false));
       expect(await readSeries(db, q, true, plan), `hourly series ${label}`).toEqual(await series(db, q, true));
+      for (const bucket of ["day", "month"] as const) {
+        expect(await readMeasures(db, q, bucket, true, plan), `${bucket} measures ${label}`).toEqual(await measures(db, q, bucket, true));
+        // Asked for less, the views and visitors are the same; the summaries give the rest for nothing.
+        const light = (list: Awaited<ReturnType<typeof measures>>) => list.map((m) => [m.day, m.hour, m.views, m.visitors]);
+        expect(light(await readMeasures(db, q, bucket, false, plan)), `${bucket} light measures ${label}`).toEqual(light(await measures(db, q, bucket, false)));
+      }
       for (const dim of dims) {
         for (const limit of [10, 3, 1_000_000]) {
           expect(await readBreakdown(db, q, dim, limit, plan), `${dim} ${limit} ${label}`).toEqual(await breakdown(db, q, dim, limit));
@@ -117,7 +127,7 @@ describe("daily summaries", () => {
     expect(await buildSummaries(db, sites, later, 60_000)).toEqual({ built: 1, remaining: 0 });
     expect(await planSummary(db, one, range(one.id, 27, 32), later)).toMatchObject({ lastDay: 20260329, rest: { from: day(30) } });
     await compareEverything(db, one, later);
-  });
+  }, 20_000);
 
   it("are kept only for sites that recognise visitors for one day, and never used with filters", async () => {
     const { db, sites, one, two } = await seed();
@@ -197,6 +207,62 @@ describe("daily summaries", () => {
     expect(await readStats(db, q, await planSummary(db, one, q, AFTER))).toEqual(await stats(db, q));
   });
 
+  it("give one point for a day that arrives from both the summaries and the events", async () => {
+    const { db, sites, one } = await seed();
+    await buildSummaries(db, sites, AFTER, 60_000);
+    const q = range(one.id, 27, 30);
+    const whole = await series(db, q, false);
+    expect(whole.map((p) => p.day)).toEqual([20260327, 20260328, 20260329]);
+    // A plan that reads the 28th from the summaries and then again, with the 29th, from the events.
+    const overlapping = { siteId: one.id, firstDay: 20260327, lastDay: 20260328, rest: { from: day(28), to: day(30) } };
+    const got = await readSeries(db, q, false, overlapping);
+    expect(got.map((p) => p.day)).toEqual([20260327, 20260328, 20260329]);
+    expect(got[0]).toEqual(whole[0]);
+    expect(got[1]).toEqual({ ...whole[1]!, views: whole[1]!.views * 2, visitors: whole[1]!.visitors * 2 });
+    expect(got[2]).toEqual(whole[2]);
+    // The same holds for the chart's figures, by the day and by the month.
+    const twice = await readMeasures(db, q, "day", true, overlapping);
+    const once = await measures(db, q, "day", true);
+    expect(twice.map((m) => m.day)).toEqual([20260327, 20260328, 20260329]);
+    expect(twice[1]).toEqual({ ...once[1]!, views: once[1]!.views * 2, visitors: once[1]!.visitors * 2, visits: once[1]!.visits * 2, bounces: once[1]!.bounces * 2, duration: once[1]!.duration * 2 });
+    expect(await readMeasures(db, q, "month", true, overlapping)).toHaveLength(1);
+  });
+
+  it("compare a period still running with the same stretch of the one before", async () => {
+    const { db, sites, one } = await seed();
+    await buildSummaries(db, sites, LAST, 60_000);
+    // 29 to 31 March at 13:00 on the 31st is compared with 26 March to 13:00 on the 28th.
+    const before = range(one.id, 26, 29), until = day(28) + 13 * 3600;
+    const plan = await planSummary(db, one, before, LAST);
+    expect(plan).toEqual({ siteId: one.id, firstDay: 20260326, lastDay: 20260328, rest: null });
+    const raw = await stats(db, { ...before, to: until });
+    const whole = await stats(db, before);
+    expect(raw.views).toBeGreaterThan(0);
+    expect(raw.views, "the afternoon of the 28th is left out").toBeLessThan(whole.views);
+
+    const seen: string[] = [];
+    const watched: Db = { ...db, all: (sql, params) => { seen.push(sql); return db.all(sql, params); }, first: (sql, params) => { seen.push(sql); return db.first(sql, params); } };
+    const cut = await readStatsUntil(watched, one, before, plan, until);
+    expect(cut.total).toEqual(raw);
+    expect(cut.partDay).toBe(20260328);
+    expect(cut.part).toEqual(await stats(db, { siteId: one.id, from: day(28), to: until }));
+    // Whole days from the summaries; only the part day from the events, between its midnight and the cut.
+    expect(seen.filter((sql) => /\bsummary_days\b/.test(sql))).toHaveLength(1);
+    expect(seen.filter((sql) => /\bevents\b/.test(sql))).toHaveLength(2);
+    seen.length = 0;
+    for (const bucket of ["day", "month"] as const) {
+      expect(await readMeasuresUntil(watched, before, bucket, true, plan, until, cut), bucket).toEqual(await measures(db, { ...before, to: until }, bucket, true));
+    }
+    expect(seen.filter((sql) => /\bevents\b/.test(sql)), "the part day is not read twice").toEqual([]);
+    // By the hour, and without summaries, everything is read from the events up to the cut.
+    expect(await readMeasuresUntil(db, before, "hour", true, plan, until, cut)).toEqual(await measures(db, { ...before, to: until }, "hour", true));
+    expect(await readStatsUntil(db, one, before, null, until)).toEqual({ total: raw, part: null, partDay: 20260328 });
+    expect(await readMeasuresUntil(db, before, "day", true, null, until, { part: null, partDay: 20260328 })).toEqual(await measures(db, { ...before, to: until }, "day", true));
+    // A cut on the first day of the period leaves nothing for the summaries.
+    const first = await readStatsUntil(db, one, before, plan, day(26) + 3600);
+    expect(first.total).toEqual(await stats(db, { ...before, to: day(26) + 3600 }));
+  });
+
   it("orders values as the database does", async () => {
     const db = openDb(":memory:");
     const sites = sitesOf(db, () => AFTER);
@@ -228,19 +294,22 @@ describe("pages with daily summaries", () => {
   function appFor(db: Db, sites: ReturnType<typeof sitesOf>, now: number) {
     const app = new Hono<{ Variables: { user: { name: string; csrf: string } } }>();
     app.route("/", dashboardRoutes({ db, sites, config, now: () => now }));
-    return (path: string) => app.request(`http://dash.example.com${path}`);
+    return (path: string, headers: Record<string, string> = {}) => app.request(`http://dash.example.com${path}`, { headers });
   }
   const paths = ["/", "/sites/1?period=custom&from=2026-03-27&to=2026-03-31", "/sites/1?period=30d", "/sites/1?period=12m",
+    "/sites/1?period=7d&measure=visits", "/sites/1?period=30d&measure=bounce", "/sites/1?period=90d&measure=duration", "/sites/1?period=12m&measure=views",
+    "/sites/1?period=custom&from=2026-03-29&to=2026-03-31&measure=visits", "/sites/1?period=custom&from=2026-03-30&to=2026-03-31", "/sites/1?period=yesterday&measure=bounce",
+    "/sites/1?period=30d&event=signup",
     "/sites/1/panel?dim=entry&period=30d&all=1", "/sites/1/panel?dim=city&period=90d", "/sites/1/event?name=signup&period=30d",
     "/sites/1?period=30d&f=country:GB", "/sites/1?period=today", "/sites/2?period=30d"];
 
   it("show the same numbers as without them", async () => {
-    for (const now of [AFTER, MIDWAY]) {
+    for (const now of [AFTER, MIDWAY, LAST]) {
       const { db, sites } = await seed();
       const get = appFor(db, sites, now);
       const before: string[] = [];
       for (const p of paths) before.push(await (await get(p)).text());
-      expect(before[1]).toContain("Sat 28 Mar 2026");
+      expect(before[1]).toContain("Sat 28 Mar");
       await buildSummaries(db, sites, now, 60_000);
       for (const [i, p] of paths.entries()) {
         const r = await get(p);
@@ -264,12 +333,40 @@ describe("pages with daily summaries", () => {
     expect((await get("/sites/1/panel?dim=entry&period=custom&from=2026-03-01&to=2026-04-01")).status).toBe(200);
     expect((await get("/sites/1/event?name=signup&period=custom&from=2026-03-01&to=2026-04-01")).status).toBe(200);
     expect(seen.length).toBeGreaterThan(10);
-    expect(seen.filter((sql) => /\bevents\b/.test(sql))).toEqual([]);
+    // The one thing still asked of the events is who is here right now: the newest few minutes of the
+    // site's index, however long the period on show.
+    const fromEvents = seen.filter((sql) => /\bevents\b/.test(sql));
+    expect(fromEvents).toHaveLength(1);
+    expect(fromEvents[0]).toMatch(/from events where site_id = \? and ts >= \? and kind in \(1, 2\) group by 1$/);
+    expect(fromEvents[0]).not.toMatch(/local_day|json_/);
     // With a filter, everything comes from the events again.
     seen.length = 0;
     await get("/sites/1?period=custom&from=2026-03-01&to=2026-04-01&f=country:GB");
     expect(seen.filter((sql) => /\bsummary_(values|props)\b/.test(sql))).toEqual([]);
     expect(seen.filter((sql) => /\bevents\b/.test(sql)).length).toBeGreaterThan(8);
+  });
+
+  it("keep a long period that ends today to a handful of questions", async () => {
+    const { db, sites } = await seed();
+    await buildSummaries(db, sites, AFTER, 60_000);
+    const seen: string[] = [];
+    const watched: Db = { ...db, all: (sql, params) => { seen.push(sql); return db.all(sql, params); }, first: (sql, params) => { seen.push(sql); return db.first(sql, params); } };
+    const get = appFor(watched, sitesOf(watched, () => AFTER), AFTER);
+    const page = await get("/sites/1?period=90d");
+    expect(page.status).toBe(200);
+    // The sites, two plans, the headline numbers of both periods, the chart's two series, who is here
+    // now, and five panels. Of the events: today, the same hours of the last day before, and right now.
+    expect(seen).toHaveLength(20);
+    expect(seen.filter((sql) => /\bevents\b/.test(sql))).toHaveLength(11);
+    // The chart of another measure asks one more thing of today, and nothing more of the past.
+    seen.length = 0;
+    await get("/sites/1?period=90d&measure=bounce");
+    expect(seen).toHaveLength(21);
+    // The properties of the most common event are fetched by the page once it is up.
+    const follow = /id="p-props"[^>]* hx-get="([^"]+)"/.exec(await page.text())![1]!.replaceAll("&amp;", "&");
+    seen.length = 0;
+    expect((await get(follow, { "HX-Request": "true" })).status).toBe(200);
+    expect(seen.length).toBeLessThanOrEqual(8);
   });
 
   it("ask for one thing at a time when reading the events", async () => {
@@ -293,15 +390,24 @@ describe("pages with daily summaries", () => {
     const busy = () => Promise.reject(new Error("D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window."));
     const refusing: Db = { ...db, all: (sql, params) => (/\bevents\b/.test(sql) ? busy() : db.all(sql, params)), first: (sql, params) => (/\bevents\b/.test(sql) ? busy() : db.first(sql, params)) };
     const get = appFor(refusing, sites, AFTER);
-    for (const p of ["/", "/sites/1?period=90d", "/sites/1/panel?dim=path&period=90d", "/sites/1/event?name=signup", "/sites/1/realtime/data"]) {
+    for (const p of ["/", "/sites/1?period=90d", "/sites/1/panel?dim=path&period=90d", "/sites/1/event?name=signup", "/sites/1/realtime", "/sites/1/realtime/data"]) {
+      // A browser gets a page that says so and offers to try again.
       const r = await get(p);
       expect(r.status, p).toBe(503);
-      expect(await r.text()).toBe("The database is busy. Try again in a few seconds.\n");
       expect(r.headers.get("Retry-After")).toBe("5");
+      const page = await r.text();
+      for (const want of ["<!doctype html>", '<div class="code">Busy</div>', "<h1>The database is busy</h1>", "<p>Try again in a few seconds.</p>", '<a class="btn" href="">Try again</a>', '<a href="/">Go to sites</a>']) expect(page, p).toContain(want);
+      // A part of a page gets one line, which is left unshown.
+      const part = await get(p, { "HX-Request": "true" });
+      expect([part.status, part.headers.get("Retry-After"), await part.text()], p).toEqual([503, "5", "The database is busy. Try again in a few seconds.\n"]);
     }
     // Any other failure is still a fault.
     const broken: Db = { ...db, all: () => Promise.reject(new Error("disk I/O error")), first: () => Promise.reject(new Error("disk I/O error")) };
     vi.spyOn(console, "error").mockImplementation(() => {});
-    expect((await appFor(broken, sitesOf(broken, () => AFTER), AFTER)("/sites/1")).status).toBe(500);
+    const fault = await appFor(broken, sitesOf(broken, () => AFTER), AFTER)("/sites/1");
+    expect(fault.status).toBe(500);
+    const said = await fault.text();
+    expect(said).toContain("<h1>Something went wrong</h1>");
+    expect(said).not.toContain("disk I/O error");
   });
 });

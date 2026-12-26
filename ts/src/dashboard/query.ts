@@ -110,6 +110,47 @@ export function series(db: Db, q: Query, hourly: boolean): Promise<Point[]> {
 		from events e where ${w.sql} and e.kind in (1, 2) group by ${group} order by 1, 2`, w.params);
 }
 
+/** What a chart's bars stand for. */
+export type Bucket = "hour" | "day" | "month";
+
+/** Everything the chart can show for one bucket. day is yyyymmdd, or yyyymm00 for a month; hour is -1 unless by hour. */
+export interface Measures { day: number; hour: number; views: number; visitors: number; visits: number; bounces: number; duration: number }
+
+/**
+ * Views and visitors per bucket and, when `visits` is set, visits, bounces and time spent as well. A visit
+ * is counted in the bucket it began in, so the buckets of a period add up to the period's visits.
+ * Buckets without events are absent.
+ */
+export async function measures(db: Db, q: Query, bucket: Bucket, visits: boolean): Promise<Measures[]> {
+  const w = where(q);
+  const day = bucket === "month" ? "e.local_day / 100 * 100" : "e.local_day";
+  const hour = bucket === "hour" ? "e.local_hour" : "-1";
+  const out = new Map<string, Measures>();
+  const at = (r: { day: number; hour: number }) => {
+    const key = `${r.day}/${r.hour}`;
+    let m = out.get(key);
+    if (!m) out.set(key, m = { day: r.day, hour: r.hour, views: 0, visitors: 0, visits: 0, bounces: 0, duration: 0 });
+    return m;
+  };
+  for (const r of await db.all<Point>(`select ${day} as day, ${hour} as hour, coalesce(sum(e.kind = 1), 0) as views, count(distinct e.visitor) as visitors
+		from events e where ${w.sql} and e.kind in (1, 2) group by 1, 2`, w.params)) {
+    const m = at(r);
+    m.views = r.views; m.visitors = r.visitors;
+  }
+  if (visits) {
+    // b is the day and hour of the visit's first event, as one number: yyyymmddhh.
+    const of = bucket === "hour" ? ["b / 100", "b % 100"] : bucket === "day" ? ["b / 100", "-1"] : ["b / 10000 * 100", "-1"];
+    for (const r of await db.all<{ day: number; hour: number; visits: number; bounces: number; duration: number }>(`select ${of[0]} as day, ${of[1]} as hour,
+			count(*) as visits, coalesce(sum(n = 1), 0) as bounces, coalesce(sum(dur), 0) as duration from (
+			select min(e.local_day * 100 + e.local_hour) as b, count(*) n, max(e.ts) - min(e.ts) dur
+			from events e where ${w.sql} and e.kind in (1, 2) group by e.visit) group by 1, 2`, w.params)) {
+      const m = at(r);
+      m.visits = r.visits; m.bounces = r.bounces; m.duration = r.duration;
+    }
+  }
+  return [...out.values()].sort((a, b) => a.day - b.day || a.hour - b.hour);
+}
+
 /** One line of a breakdown. */
 export interface Row {
   value: string; visitors: number;
@@ -251,7 +292,22 @@ export async function realtime(db: Db, siteId: number, now: number): Promise<Rea
   return { active: active?.n ?? 0, minutes: new Map(minutes.map((r) => [r.minute, r.n])), recent };
 }
 
-/** A site's page views per local day (yyyymmdd) since the given time, for the sparklines on the overview page. */
+/** Visitors in the last five minutes, and page views and events per unix minute over the last half hour. */
+export async function rightNow(db: Db, siteId: number, now: number): Promise<{ active: number; minutes: Map<number, number> }> {
+  // Both parts read only the newest end of the site's index. One statement, because the overview asks
+  // this on every load.
+  const rows = await db.all<{ minute: number; n: number; active: number }>(`select ts / 60 as minute, count(*) as n,
+			(select count(distinct visitor) from events where site_id = ? and ts >= ? and kind in (1, 2)) as active
+		from events where site_id = ? and ts >= ? and kind in (1, 2) group by 1`, [siteId, now - 300, siteId, now - 1800]);
+  return { active: rows[0]?.active ?? 0, minutes: new Map(rows.map((r) => [r.minute, r.n])) };
+}
+
+/** When the site's newest event arrived and which hostname it was for, or null if it has none. Any kind of event counts. */
+export async function lastEvent(db: Db, siteId: number): Promise<{ ts: number; host: string } | null> {
+  return db.first<{ ts: number; host: string }>("select ts, coalesce(host, '') as host from events where site_id = ? order by ts desc limit 1", [siteId]);
+}
+
+/** A site's page views per local day (yyyymmdd) since the given time, for the two weeks of bars on the list of sites. */
 export async function dailyViews(db: Db, siteId: number, since: number): Promise<Map<number, number>> {
   const rows = await db.all<{ day: number; n: number }>(`select local_day as day, count(*) as n from events
 		where site_id = ? and ts >= ? and kind = 1 group by 1`, [siteId, since]);

@@ -39,16 +39,6 @@ const two = (n: number) => String(n).padStart(2, "0");
 export const isoDay = (l: Day): string => `${String(l.y).padStart(4, "0")}-${two(l.m)}-${two(l.d)}`;
 /** "5 Jun 2026" */
 export const longDate = (l: Day): string => `${l.d} ${MONTHS[l.m - 1]} ${String(l.y).padStart(4, "0")}`;
-/** "Mon 15 Jun 2026" for the moment ts as clocks in tz show it. */
-export function dayLabel(ts: number, tz: string): string {
-  const l = local(ts, tz);
-  return `${WEEKDAYS[l.weekday]} ${longDate(l)}`;
-}
-/** "Mon 15 Jun, 14:00" */
-export function hourLabel(ts: number, tz: string): string {
-  const l = local(ts, tz);
-  return `${WEEKDAYS[l.weekday]} ${l.d} ${MONTHS[l.m - 1]}, ${two(l.hour)}:${two(l.minute)}`;
-}
 /** "14:05", or "14:05:09" with seconds. */
 export function clock(ts: number, tz: string, seconds = false): string {
   const l = local(ts, tz);
@@ -166,17 +156,6 @@ export function parseFilters(q: URLSearchParams): Filter[] {
 }
 
 /**
- * The period and filters as a query string, optionally adding, replacing or (with an empty value) removing
- * the filter on one dimension.
- */
-export function queryString(p: Period, filters: Filter[], dim = "", value = ""): string {
-  const v = periodValues(p);
-  for (const f of filters) if (f.dim !== dim) v.push(["f", `${f.dim}:${f.value}`]);
-  if (dim !== "" && value !== "") v.push(["f", `${dim}:${value}`]);
-  return encodeQuery(v);
-}
-
-/**
  * Explains how unique visitors add up when the period is longer than the interval over which a visitor can
  * be recognised. Empty when the period fits inside one interval.
  */
@@ -194,4 +173,58 @@ export function saltNote(site: Pick<Site, "saltInterval">, p: Period): string {
   return every > 0 && n > every
     ? `Visitors are recognised for ${every} days at a time, so someone who returns after that is counted again.`
     : "";
+}
+
+// ---- What one overview page shows, and the addresses of its neighbours ----
+
+export const MEASURES = ["visitors", "visits", "views", "bounce", "duration"] as const;
+/** The headline number the chart is drawn for. */
+export type Measure = (typeof MEASURES)[number];
+export const parseMeasure = (q: URLSearchParams): Measure => MEASURES.find((m) => m === q.get("measure")) ?? "visitors";
+
+/** Everything in the address of an overview page: the period, the filters, what the chart shows, and the event whose properties are open. */
+export interface View { p: Period; filters: Filter[]; measure: Measure; event: string }
+
+/**
+ * The query string of a view, optionally with one thing changed: a filter added, replaced or (with an
+ * empty value) removed, another measure, or another event. What is at its default is left out.
+ */
+export function viewQuery(v: View, change: { dim?: string; value?: string; measure?: Measure; event?: string; noFilters?: boolean } = {}): string {
+  const pairs = periodValues(v.p);
+  if (!change.noFilters) {
+    for (const f of v.filters) if (f.dim !== change.dim) pairs.push(["f", `${f.dim}:${f.value}`]);
+    if (change.dim && change.value) pairs.push(["f", `${change.dim}:${change.value}`]);
+  }
+  const measure = change.measure ?? v.measure, event = change.event ?? v.event;
+  if (measure !== "visitors") pairs.push(["measure", measure]);
+  if (event) pairs.push(["event", event]);
+  return encodeQuery(pairs);
+}
+
+/** Whether the period has begun and not yet ended. now is in unix seconds. */
+export const running = (p: Period, now: number): boolean => p.start <= now && now < p.end;
+
+/** What one bar of the chart covers: an hour for a day or two, a month for more than a quarter, otherwise a day. */
+export const bucketOf = (p: Period): "hour" | "day" | "month" => (p.hourly ? "hour" : days(p) > 92 ? "month" : "day");
+
+const shortDay = (l: Day) => `${l.d} ${MONTHS[l.m - 1]}`;
+const weekday = (l: Day) => WEEKDAYS[new Date(Date.UTC(l.y, l.m - 1, l.d)).getUTCDay()]!;
+
+/** "27 Nov" */
+export const shortDate = shortDay;
+/** "Sat 26 Dec" */
+export const weekDate = (l: Day): string => `${weekday(l)} ${shortDay(l)}`;
+/** "Dec 2026" */
+export const monthLabel = (l: { y: number; m: number }): string => `${MONTHS[l.m - 1]} ${l.y}`;
+export const monthName = (m: number): string => MONTHS[m - 1]!;
+
+/**
+ * The dates a period covers, in words: "27 Nov to 26 Dec 2026", "Fri 25 Dec 2026", or for a day still
+ * running "Sat 26 Dec 2026, up to 10:31".
+ */
+export function rangeText(p: Period, now: number): string {
+  const first = p.first, last = lastDay(p);
+  if (days(p) === 1) return `${weekday(first)} ${longDate(first)}${running(p, now) ? `, up to ${clock(now, p.tz)}` : ""}`;
+  if (first.y !== last.y) return `${longDate(first)} to ${longDate(last)}`;
+  return `${first.m === last.m ? first.d : shortDay(first)} to ${longDate(last)}`;
 }

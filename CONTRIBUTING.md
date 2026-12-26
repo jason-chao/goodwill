@@ -32,7 +32,7 @@ The TypeScript edition is in `ts/`. Run `npm test`, `npm run typecheck` and `npm
 | `src/dashboard` | The dashboard's queries and pages, and the settings pages |
 | `src/worker.ts`, `src/node.ts` | The two hosts: Cloudflare Workers with D1, and a server with a SQLite file. Only these know which one it is |
 | `schema.sql` | The whole database, safe to run again |
-| `public/` | The tracker and the dashboard's files: copies of the Go edition's, which CI compares |
+| `public/` | The tracker, a copy of the Go edition's, which CI compares; and the dashboard's stylesheet and script, which are this edition's own until the Go edition follows its design |
 
 ## Two editions, one behaviour
 

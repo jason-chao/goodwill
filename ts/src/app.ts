@@ -6,7 +6,7 @@ import { identityOf } from "./core/identity.ts";
 import { ingestRoutes } from "./core/ingest.ts";
 import { sitesOf } from "./core/sites.ts";
 import type { Host } from "./core/types.ts";
-import { DASHBOARD_HEADERS, dashboardRoutes } from "./dashboard/routes.ts";
+import { DASHBOARD_HEADERS, dashboardRoutes, failed, problem } from "./dashboard/routes.ts";
 import { settingsRoutes, signInPage } from "./dashboard/settings.ts";
 
 export function createApp(host: Host) {
@@ -14,7 +14,13 @@ export function createApp(host: Host) {
   const sites = sitesOf(db, now), access = accessOf(host);
   const app = new Hono<{ Variables: { user: User } }>();
 
-  app.onError((e, c) => { console.error("request failed:", (e as Error).message); return c.text("internal error", 500); });
+  // The public endpoints answer programs, in a word or two; everything else answers a person, with a page.
+  const forPrograms = (path: string) => path.startsWith("/api/");
+  app.onError((e, c) => {
+    if (forPrograms(c.req.path)) { console.error("request failed:", (e as Error).message); return c.text("internal error", 500); }
+    return failed(e, c, config);
+  });
+  app.notFound((c) => (forPrograms(c.req.path) ? c.text("404 Not Found", 404) : problem(c, "notfound", config)));
 
   // Public: the tracker posts here from other websites.
   app.route("/", ingestRoutes(host, sites, identityOf(db)));

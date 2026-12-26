@@ -5,7 +5,7 @@ This edition runs in two places from the same code:
 - **On Cloudflare Workers**, with the data in a D1 database. There is no server to look after.
 - **On your own server**, with Node.js and one SQLite file.
 
-It receives events and shows the same dashboard as the [Go edition](../../go/docs/install.md). The differences are listed [at the end](#differences-from-the-go-edition).
+It receives events and counts the same numbers on its dashboard as the [Go edition](../../go/docs/install.md). The differences are listed [at the end](#differences-from-the-go-edition).
 
 ## On Cloudflare
 
@@ -116,7 +116,8 @@ A session ends after an hour without use: after 24 hours at most with a sign-in 
 | | Go edition | This edition |
 |---|---|---|
 | Runs on | Your own server, as one binary | Cloudflare Workers, or your own server with Node.js |
-| Managing sites, keys and accounts | Command line | Settings page |
+| Managing sites, keys and accounts | Command line | The Settings page, and each site's "Setup and settings" page |
+| Dashboard design | The earlier one, with a chart drawn by script | A newer one, with a chart that needs no script; the Go edition will follow |
 | Signing in | Username and password | Sign-in service, username and password, emergency secret |
 | Dashboard address | Its own listener | The same address as the public endpoints |
 | Location | Built-in country database | Cloudflare's own knowledge, a proxy's headers, or a database you supply; never a database on Cloudflare |

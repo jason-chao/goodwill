@@ -54,6 +54,57 @@ describe("the dashboard is for people who have signed in", () => {
     expect(page.headers.get("X-Robots-Tag")).toBe("noindex");
   });
 
+  it("dresses the sign-in page, and says what went wrong", async () => {
+    const w = make({ service: true });
+    let page = await (await w.go("/signin")).text();
+    for (const want of ['<div class="signin">', '<div class="w">goodwill</div>', "<h1>Sign in</h1>", '<a class="btn wide" href="/api/signin/start" rel="nofollow">Sign in with Test Sign-in</a>',
+      '<p class="or">Or with a username and password kept here</p>', '<input id="username" type="text" name="username" autocomplete="username" value="" required>',
+      '<input id="password" type="password" name="password" autocomplete="current-password" required>', '<button class="btn ghost" type="submit">Sign in</button>', "<span>goodwill test</span>"]) expect(page, want).toContain(want);
+    // Nobody is signed in, so there is no top bar and no error.
+    for (const absent of ['class="top', "Signed in as", 'role="alert"', "/signout"]) expect(page, absent).not.toContain(absent);
+    const wrong = await w.go("/signin", { form: { username: "ada <b>", password: "not the password" } });
+    page = await wrong.text();
+    expect(wrong.status).toBe(401);
+    expect(page).toMatch(/<p class="error" role="alert">[^<]+<\/p>\s*<label class="field"><span>Username<\/span><input id="username" type="text" name="username" autocomplete="username" value="ada &lt;b&gt;" required>/);
+    expect(await (await w.go("/signin?why=refused")).text()).toContain('<p class="error" role="alert">The sign-in service did not let you in.');
+    expect(await (await w.go("/signin?why=out")).text()).toContain('<p class="error plain" role="status">You have signed out.</p>');
+    // With the password form alone, it is the main thing on the page.
+    page = await (await make().go("/signin")).text();
+    expect(page).toContain('<button class="btn" type="submit">Sign in</button>'); expect(page).not.toContain('class="or"'); expect(page).toContain("required autofocus>");
+  });
+
+  it("answers a signed-in person with a page when something is missing, busy or broken", async () => {
+    const w = make(); await w.emergency();
+    for (const at of ["/nowhere", "/settings/nothing", "/sites/1", "/sites/1/setup", "/static/missing.css"]) {
+      const r = await w.go(at), page = await r.text();
+      expect(r.status, at).toBe(404);
+      for (const want of ['<div class="code">Not found</div>', "<h1>There is nothing at this address</h1>", '<a class="btn" href="/">Go to sites</a>', "Signed in as admin", 'action="/signout"']) expect(page, at).toContain(want);
+      expect(r.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+    }
+    // The public endpoints answer programs, and stay as they were.
+    const api = await w.go("/api/nothing");
+    expect([api.status, await api.text()]).toEqual([404, "404 Not Found"]);
+
+    await w.go("/settings/sites", { form: { csrf: await w.csrf(), name: "Shop", timezone: "UTC" } });
+    const all = w.db.all.bind(w.db), first = w.db.first.bind(w.db);
+    const failing = (message: string) => {
+      w.db.all = ((sql: string, params?: never) => (/\b(events|from sites)\b/.test(sql) ? Promise.reject(new Error(message)) : all(sql, params))) as never;
+      w.db.first = ((sql: string, params?: never) => (/\b(events|from sites)\b/.test(sql) ? Promise.reject(new Error(message)) : first(sql, params))) as never;
+    };
+    failing("D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.");
+    for (const at of ["/", "/sites/1", "/sites/1/setup", "/settings"]) {
+      const r = await w.go(at), page = await r.text();
+      expect([r.status, r.headers.get("Retry-After")], at).toEqual([503, "5"]);
+      for (const want of ['<div class="code">Busy</div>', "<h1>The database is busy</h1>", "Try again in a few seconds.", '<a class="btn" href="">Try again</a>', '<a href="/">Go to sites</a>']) expect(page, at).toContain(want);
+    }
+    const part = await w.go("/sites/1/panel?dim=path", { headers: { "HX-Request": "true" } });
+    expect([part.status, await part.text()]).toEqual([503, "The database is busy. Try again in a few seconds.\n"]);
+    failing("disk I/O error");
+    const broken = await w.go("/settings"), said = await broken.text();
+    expect(broken.status).toBe(500);
+    expect(said).toContain("<h1>Something went wrong</h1>"); expect(said).not.toContain("disk I/O");
+  });
+
   it("offers only the ways in that are set up", async () => {
     expect(await (await make({ adminSecret: null }).go("/signin")).text()).toContain("Nobody can sign in yet");
     const both = await (await make({ service: true }).go("/signin")).text();
@@ -100,31 +151,149 @@ describe("settings", () => {
     const w = make(); await w.emergency();
     const csrf = await w.csrf();
     const added = await w.go("/settings/sites", { form: { csrf, name: "Shop", domains: "example.com, www.example.org", timezone: "Europe/London" } });
-    expect([added.status, w.loc(added)]).toEqual([303, "/settings/sites/1"]);
+    expect([added.status, w.loc(added)]).toEqual([303, "/sites/1/setup"]);
     const bad = await w.go("/settings/sites", { form: { csrf, name: "Other", timezone: "Nowhere/Land" } });
     expect(bad.status).toBe(400); expect(await bad.text()).toContain("unknown timezone");
 
-    const saved = await w.go("/settings/sites/1", { form: { csrf, name: "Shop 2", domains: "example.com", timezone: "Europe/London", salt_interval: "week", location: "region", ip_mode: "masked",
-      collect_referrer: "on", collect_props: "on", ignore_ips: "192.0.2.10 2001:db8::/32", trusted_sources: "", keep_query: "page" } });
+    const saved = await w.go("/sites/1/setup", { form: { csrf, name: "Shop 2", domains: "example.com", timezone: "Europe/London", recognise: "week", recognise_days: "3", location: "region", ip_mode: "masked",
+      collect_referrer: "on", collect_props: "on", ignore_ips: "192.0.2.10\n2001:db8::/32", trusted_sources: "", keep_query: "page" } });
     expect(saved.status).toBe(200);
+    const after = await saved.text();
+    expect(after).toMatch(/<div class="savebar" id="saved">.*<span class="saved" role="status"><i><\/i>Saved at \d\d:\d\d<\/span>/);
     const site = (await w.sites.byId(1))!;
     expect(site).toMatchObject({ name: "Shop 2", domains: ["example.com"], saltInterval: "week" });
     expect(site.settings).toEqual({ collect: { referrer: true, user_agent: false, screen: false, language: false, utm: false, props: true, identify: false, performance: false, location: "region" },
       ip_mode: "masked", ignore_ips: ["192.0.2.10", "2001:db8::/32"], trusted_sources: [], keep_query: ["page"] });
-    const refused = await w.go("/settings/sites/1", { form: { csrf, name: "Shop", domains: "", timezone: "Europe/London", salt_interval: "fortnight", location: "country", ip_mode: "full" } });
-    expect(refused.status).toBe(400);
-    expect((await w.sites.byId(1))!.saltInterval).toBe("week");
+    // The page shows what was saved, as the choices it offers.
+    for (const want of ['name="recognise" value="week" checked', 'name="location" value="region" checked', 'name="ip_mode" value="masked" checked',
+      'name="collect_referrer" checked', '<option selected>Europe/London</option>', "192.0.2.10\n2001:db8::/32</textarea>", "Save Shop 2"]) expect(after).toContain(want);
+    expect(after).not.toContain('name="collect_screen" checked');
 
-    const issued = await (await w.go("/settings/sites/1/key", { form: { csrf } })).text();
+    // A number of days is a choice with a number beside it.
+    expect((await w.go("/sites/1/setup", { form: { csrf, name: "Shop 2", timezone: "Europe/London", recognise: "days", recognise_days: "3" } })).status).toBe(200);
+    expect((await w.sites.byId(1))!.saltInterval).toBe("3d");
+    const days = await (await w.go("/sites/1/setup")).text();
+    expect(days).toContain('name="recognise" value="days" class="days" checked'); expect(days).toContain('name="recognise_days" min="1" max="366" value="3"');
+
+    const issued = await (await w.go("/sites/1/setup/key", { form: { csrf } })).text();
     const key = /gw_[0-9a-f]{48}/.exec(issued)![0];
+    expect(issued).toContain("New key issued. Copy it now: it will not be shown again.");
+    expect(issued).toContain(`<span class="mono" id="new-key">${key}</span><button type="button" class="btn ghost small" data-copy="new-key" hidden>Copy</button>`);
+    expect(issued).toContain("A key is in use.");
     expect(await checkIngestKey((await w.sites.byId(1))!, key)).toBe(true);
-    expect(await (await w.go("/settings/sites/1")).text()).not.toContain(key);
-    await w.go("/settings/sites/1/key/remove", { form: { csrf } });
+    expect(await (await w.go("/sites/1/setup")).text()).not.toContain(key);
+    const removed = await (await w.go("/sites/1/setup/key/remove", { form: { csrf } })).text();
+    expect(removed).toContain("The key no longer works."); expect(removed).toContain("None issued.");
     expect(await checkIngestKey((await w.sites.byId(1))!, key)).toBe(false);
 
     expect((await w.go("/sites/1")).status).toBe(200);
-    expect((await w.go("/sites/1/setup")).status).toBe(200);
+    expect((await w.go("/sites/99/setup")).status).toBe(404);
+    expect((await w.go("/sites/99/setup", { form: { csrf, name: "x", timezone: "UTC" } })).status).toBe(404);
+  });
+
+  it("puts a site's tracking code and its settings on one page", async () => {
+    const w = make(); await w.emergency();
+    const csrf = await w.csrf();
+    await w.go("/settings/sites", { form: { csrf, name: "Shop", domains: "shop.example.com", timezone: "Europe/London" } });
+    await w.sites.create({ name: "Other", timezone: "UTC" });
+    const site = (await w.sites.byId(1))!;
+    let page = await (await w.go("/sites/1/setup")).text();
+    for (const want of ["<title>Shop · Setup and settings · goodwill</title>", '<a href="/sites/1/setup" aria-current="true">Shop</a>', '<a href="/sites/2/setup">Other</a>',
+      '<a href="/sites/1/setup" aria-current="page">Setup and settings</a>',
+      // The sections, in the order of the rail that leads to them.
+      '<a href="#tracking" class="cur">Tracking code</a>', '<a href="#events">Custom events</a>', '<a href="#details">Site details</a>', '<a href="#privacy">Privacy</a>',
+      '<a href="#collected">Collected</a>', '<a href="#rules">Addresses and paths</a>', '<a href="#key">Ingest key</a>',
+      "every page of shop.example.com", `&lt;script defer src=&quot;${SITE}/script.js&quot; data-website-id=&quot;${site.publicId}&quot;&gt;&lt;/script&gt;`,
+      'data-copy="snippet" hidden>Copy</button>', "No events have arrived yet.", '<a class="btn ghost small" href="/sites/1/setup">Check again</a>',
+      'umami.track("signup", { plan: "free" })', `<span class="mono" id="website-id">${site.publicId}</span>`,
+      '<form id="site-form" method="post" action="/sites/1/setup#saved">', 'name="recognise" value="day" checked', 'name="location" value="country" checked', 'name="ip_mode" value="full" checked',
+      "None issued.", '<button class="btn ghost" type="submit">Issue a key</button>', '<button class="btn" type="submit" form="site-form">Save Shop</button>', '<a href="/sites/1">Back to its overview</a>',
+      "<option selected>Europe/London</option>", "<option>UTC</option>", "<option>Asia/Hong_Kong</option>"]) expect(page, want).toContain(want);
+    expect(page).not.toContain("Saved at");
+    expect(page).not.toContain("the address you are using now");
+    // Every form on it carries the token, and none sits inside another.
+    expect(page.match(/<form /g)!.length).toBe(page.match(/name="csrf"/g)!.length);
+    expect(page).not.toMatch(/<form(?:(?!<\/form>)[\s\S])*<form/);
+
+    // Once an event has come, the page says when and from where.
+    await w.db.run("insert into events (site_id, ts, local_day, local_hour, kind, visitor, visit, host, path) values (1, ?, 20260101, 0, 1, x'01', x'02', 'shop.example.com', '/')", [w.state.now - 150]);
+    page = await (await w.go("/sites/1/setup")).text();
+    expect(page).toMatch(/<p class="status on" role="status"><i><\/i><span>Events are arriving\. The latest came 2 minutes ago, from shop\.example\.com\. Checked at \d\d:\d\d\.<\/span>/);
+
+    // What cannot be saved is said, and what was typed is kept for another go; nothing is stored.
+    for (const [form, problem] of [
+      [{ timezone: "Nowhere/Land" }, "unknown timezone"], [{ recognise: "days", recognise_days: "0" }, "must be a whole number, 1 or more"],
+      [{ recognise: "days", recognise_days: "" }, "must be a whole number"], [{ recognise: "fortnight" }, "salt interval"], [{ salt_interval: "fortnight", recognise: undefined }, "salt interval"],
+      [{ location: "moon" }, "location"], [{ ip_mode: "none" }, "ip mode"], [{ name: " " }, "site name is required"],
+    ] as [Record<string, string | undefined>, string][]) {
+      const sent = Object.fromEntries(Object.entries({ csrf, name: "Typed name", domains: "typed.example.com", timezone: "Europe/London", recognise: "day", location: "city", ip_mode: "full", keep_query: "q", ...form })
+        .filter(([, v]) => v !== undefined)) as Record<string, string>;
+      const r = await w.go("/sites/1/setup", { form: sent });
+      const text = await r.text();
+      expect(r.status, problem).toBe(400);
+      expect(text, problem).toMatch(new RegExp(`<p class="error" role="alert" id="saved">Not saved: [^<]*${problem}`));
+      if (sent.name === "Typed name") expect(text).toContain('value="Typed name"');
+      expect(text).toContain('value="typed.example.com"');
+      if (sent.location === "city") expect(text).toContain('name="location" value="city" checked');
+      // The page is still the stored site's: its name in the heading and on the button.
+      expect(text).toContain("Save Shop");
+    }
+    expect(await w.sites.byId(1)).toMatchObject({ name: "Shop", domains: ["shop.example.com"], saltInterval: "day" });
+    // A timezone this runtime does not list stays on offer for the site that has it.
+    await w.db.run("update sites set timezone = 'Mars/Olympus' where id = 2");
+    expect(await (await w.go("/sites/2/setup")).text()).toContain("<option selected>Mars/Olympus</option>");
+
+    // The address the settings used to have leads here, and forms posted to it are still taken.
+    const old = await w.go("/settings/sites/1");
+    expect([old.status, w.loc(old)]).toEqual([303, "/sites/1/setup"]);
     expect((await w.go("/settings/sites/99")).status).toBe(404);
+    const viaOld = await w.go("/settings/sites/1", { form: { csrf, name: "Shop", domains: "", timezone: "Europe/London", salt_interval: "week", location: "none", ip_mode: "full" } });
+    expect(viaOld.status).toBe(200);
+    expect(await w.sites.byId(1)).toMatchObject({ domains: [], saltInterval: "week" });
+    expect(await (await w.go("/settings/sites/1/key", { form: { csrf } })).text()).toMatch(/gw_[0-9a-f]{48}/);
+    await w.go("/settings/sites/1/key/remove", { form: { csrf } });
+    expect((await w.sites.byId(1))!.ingestKeyHash).toBeNull();
+  });
+
+  it("asks before doing what cannot be undone, without needing script", async () => {
+    const w = make(); await w.emergency();
+    const csrf = await w.csrf();
+    await w.go("/settings/sites", { form: { csrf, name: "Shop", timezone: "UTC" } });
+    await w.go("/settings/accounts", { form: { csrf, username: "ada", password: "long enough password" } });
+    // The button that does the thing is inside a <details>: it cannot be reached before the question has been opened.
+    const ask = (button: string, kind: string, question: string, yes: string) =>
+      `<details class="ask"><summary class="btn ${kind}"><span class="q">${button}</span><span class="x">Cancel</span></summary><b>${question}</b><button class="btn danger solid small" type="submit">${yes}</button></details></form>`;
+    const settings = await (await w.go("/settings")).text();
+    expect(settings).toContain(`<form method="post" action="/settings/people/end"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="sub" value="emergency:admin">`
+      + ask("Sign out", "danger small", "End all of admin (emergency access)&#39;s sessions? They will have to sign in again.", "End sessions"));
+    expect(settings).toMatch(new RegExp(`<form method="post" action="/settings/accounts/\\d+/remove"><input type="hidden" name="csrf" value="${csrf}">`
+      + ask("Remove", "danger small", "Remove the account ada\\? It is signed out everywhere\\.", "Remove account").replaceAll("(", "\\(").replaceAll(")", "\\)")));
+    expect(settings.match(/<details class="ask">/g)).toHaveLength(2);
+    // Issuing the first key undoes nothing, so it is one step; replacing or removing a key is two.
+    let page = await (await w.go("/sites/1/setup")).text();
+    expect(page).not.toContain('<details class="ask">');
+    page = await (await w.go("/sites/1/setup/key", { form: { csrf } })).text();
+    expect(page).toContain(`<form method="post" action="/sites/1/setup/key#key"><input type="hidden" name="csrf" value="${csrf}">` + ask("Issue a new key", "ghost", "Issue a new key? The present key stops working at once.", "Issue a new key"));
+    expect(page).toContain(`<form method="post" action="/sites/1/setup/key/remove#key"><input type="hidden" name="csrf" value="${csrf}">` + ask("Remove key", "danger", "Remove the key? Servers using it will be refused.", "Remove key"));
+    expect(page).toContain("Issuing a new key cancels the old one.");
+    // No submit button of these forms is outside its question.
+    for (const m of page.matchAll(/<form method="post" action="\/sites\/1\/setup\/key[^"]*">([\s\S]*?)<\/form>/g)) expect(m[1]!.replace(/<details[\s\S]*<\/details>/, "")).not.toContain("<button");
+  });
+
+  it("lists the sites and who is signed in on the settings page", async () => {
+    const w = make({ service: true }); await w.emergency();
+    const csrf = await w.csrf();
+    await w.go("/settings/sites", { form: { csrf, name: "Shop", domains: "shop.example.com www.example.org", timezone: "Europe/London" } });
+    const site = (await w.sites.byId(1))!;
+    const page = await (await w.go("/settings")).text();
+    for (const want of ['<h1 class="huge">Settings</h1>', '<td class="nm"><a href="/sites/1">Shop</a></td>',
+      `<td class="id"><span class="mono" id="id-1">${site.publicId}</span> <button type="button" class="btn ghost small" data-copy="id-1" hidden aria-label="Copy website id of Shop">Copy</button></td>`,
+      '<td class="dom" data-l="Domains">shop.example.com, www.example.org</td><td class="tz" data-l="Timezone">Europe/London</td><td data-l="Ingest key">none</td>',
+      '<a href="/sites/1/setup">Setup and settings<span class="sr"> of Shop</span></a>', '<section class="sec" id="add">', '<select id="new-tz" name="timezone" required><option selected>UTC</option>',
+      "People sign in with Test Sign-in, which decides who may enter.", "Emergency access is switched on", "Accounts kept here", "Signed in now", "Sign out ends all of that person's sessions."]) expect(page, want).toContain(want);
+    expect(page).toMatch(/<b>admin \(emergency access\)<\/b> <span class="sub">emergency, 1 session, last active \d+ [A-Z][a-z]{2} \d{4} \d\d:\d\d UTC<\/span>/);
+    w.host.config.noAccounts = true;
+    expect(await (await w.go("/settings")).text()).not.toContain("Accounts kept here");
   });
 
   it("refuses a form that did not come from its own pages", async () => {

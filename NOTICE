@@ -17,10 +17,10 @@ go/web/static/vendor/uplot.min.js, uplot.min.css
     uPlot (https://github.com/leeoniya/uPlot). Copyright (c) 2022 Leon Sorokin.
     MIT licence: go/web/static/vendor/uplot.LICENSE.
 
-ts/public/script.js, ts/public/static/
-    Copies of the tracker and of the dashboard's files above, for the
-    TypeScript edition; the same notices apply. The licence texts are beside
-    the originals in go/.
+ts/public/script.js, ts/public/static/vendor/htmx.min.js
+    Copies of the tracker and of htmx above, for the TypeScript edition; the
+    same notices apply. The tracker's licence text is beside the original in
+    go/, and htmx's is also at ts/public/static/vendor/htmx.LICENSE.
 
 Included in binaries built with "make build"
 --------------------------------------------

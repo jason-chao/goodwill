@@ -13,8 +13,8 @@ import type { Sites } from "../core/sites.ts";
 import { addDays, dayKey, local, zoned } from "../core/time.ts";
 import { zoneOf, type Day } from "./period.ts";
 import {
-  BREAKDOWN_ORDER, breakdown, breakdownSql, compareText, dailyViews, dimensions, eventProps, foldProps, propRows, series, stats,
-  type Point, type Prop, type PropKeyRow, type PropValueRow, type Query, type Row, type Stats,
+  BREAKDOWN_ORDER, breakdown, breakdownSql, compareText, dailyViews, dimensions, eventProps, foldProps, measures, propRows, series, stats,
+  type Bucket, type Measures, type Point, type Prop, type PropKeyRow, type PropValueRow, type Query, type Row, type Stats,
 } from "./query.ts";
 
 const nextDay = (day: Day): Day => addDays(day.y, day.m, day.d, 1);
@@ -175,7 +175,7 @@ export async function readStats(db: Db, q: Query, plan: Plan | null): Promise<St
 		from summary_days where site_id = ? and local_day >= ? and local_day <= ?`, daysOf(plan)))!;
   if (!plan.rest) return s;
   const r = await stats(db, restOf(plan));
-  return { views: s.views + r.views, visitors: s.visitors + r.visitors, visits: s.visits + r.visits, bounces: s.bounces + r.bounces, duration: s.duration + r.duration };
+  return add(s, r);
 }
 
 /** series(), from the summaries where the plan allows. Hours are always read from the events. */
@@ -184,7 +184,59 @@ export async function readSeries(db: Db, q: Query, hourly: boolean, plan: Plan |
   // A day appears only if something happened on it, as when the events are grouped by day.
   const points = await db.all<Point>(`select local_day as day, -1 as hour, views, visitors
 		from summary_days where site_id = ? and local_day >= ? and local_day <= ? and visitors > 0 order by 1`, daysOf(plan));
-  return plan.rest ? [...points, ...await series(db, restOf(plan), false)] : points;
+  if (!plan.rest) return points;
+  // The rest normally starts where the summaries end. Should a day ever come from both, it is one point
+  // with the two added, never two points.
+  const byDay = new Map(points.map((p) => [p.day, p]));
+  for (const r of await series(db, restOf(plan), false)) {
+    const p = byDay.get(r.day);
+    if (p) { p.views += r.views; p.visitors += r.visitors; } else byDay.set(r.day, r);
+  }
+  return [...byDay.values()].sort((a, b) => a.day - b.day);
+}
+
+/**
+ * measures(), from the summaries where the plan allows: a day's, or a month's, views, visitors, visits,
+ * bounces and time spent. Hours are always read from the events. A month partly summarised and partly not
+ * is one bucket, with the two parts added.
+ */
+export async function readMeasures(db: Db, q: Query, bucket: Bucket, visits: boolean, plan: Plan | null): Promise<Measures[]> {
+  if (!plan || bucket === "hour") return measures(db, q, bucket, visits);
+  const kept = await db.all<Measures>(`select ${bucket === "month" ? "local_day / 100 * 100" : "local_day"} as day, -1 as hour, sum(views) as views, sum(visitors) as visitors,
+			sum(visits) as visits, sum(bounces) as bounces, sum(duration) as duration
+		from summary_days where site_id = ? and local_day >= ? and local_day <= ? and visitors > 0 group by 1 order by 1`, daysOf(plan));
+  if (!plan.rest) return kept;
+  const byDay = new Map(kept.map((m) => [m.day, m]));
+  for (const r of await measures(db, restOf(plan), bucket, visits)) {
+    const m = byDay.get(r.day);
+    if (!m) { byDay.set(r.day, r); continue; }
+    m.views += r.views; m.visitors += r.visitors; m.visits += r.visits; m.bounces += r.bounces; m.duration += r.duration;
+  }
+  return [...byDay.values()].sort((a, b) => a.day - b.day);
+}
+
+const add = (a: Stats, b: Stats): Stats => ({
+  views: a.views + b.views, visitors: a.visitors + b.visitors, visits: a.visits + b.visits, bounces: a.bounces + b.bounces, duration: a.duration + b.duration,
+});
+
+/**
+ * The headline numbers of a period cut short at `until`, for comparing a period that is still running
+ * with the same stretch of the one before. q and plan are for the whole period. The days before the one
+ * `until` falls in come from the summaries when all of them are there; that last, part day is read from
+ * the events and also returned on its own (null when the whole stretch had to be read from the events).
+ */
+export async function readStatsUntil(db: Db, site: Site, q: Query, plan: Plan | null, until: number): Promise<{ total: Stats; part: Stats | null; partDay: number }> {
+  const cut: Query = { ...q, to: until };
+  const tz = zoneOf(site);
+  const day: Day = local(until, tz);
+  const dayStart = startOf(day, tz), partDay = dayKey(day);
+  if (!plan || plan.rest) return { total: await stats(db, cut), part: null, partDay };
+  if (dayStart <= q.from) { const only = await stats(db, cut); return { total: only, part: only, partDay }; }
+  const head = (await db.first<Stats>(`select coalesce(sum(views), 0) as views, coalesce(sum(visitors), 0) as visitors, coalesce(sum(visits), 0) as visits,
+			coalesce(sum(bounces), 0) as bounces, coalesce(sum(duration), 0) as duration
+		from summary_days where site_id = ? and local_day >= ? and local_day < ?`, [plan.siteId, plan.firstDay, partDay]))!;
+  const part = await stats(db, { siteId: q.siteId, from: dayStart, to: until });
+  return { total: add(head, part), part, partDay };
 }
 
 /** breakdown(), from the summaries where the plan allows. */
@@ -242,5 +294,23 @@ export async function readDailyViews(db: Db, siteId: number, since: number, plan
     "select local_day as day, views as n from summary_days where site_id = ? and local_day >= ? and local_day <= ? and views > 0", daysOf(plan));
   const out = new Map(rows.map((r) => [r.day, r.n]));
   if (plan.rest) for (const [day, n] of await dailyViews(db, siteId, plan.rest.from)) out.set(day, (out.get(day) ?? 0) + n);
+  return out;
+}
+
+/**
+ * readMeasures() for a period cut short at `until`, to draw beside one that is still running. cut is what
+ * readStatsUntil found for the same stretch: with its part day in hand the whole days before come from
+ * the summaries and nothing more is read from the events.
+ */
+export async function readMeasuresUntil(db: Db, q: Query, bucket: Bucket, visits: boolean, plan: Plan | null, until: number, cut: { part: Stats | null; partDay: number }): Promise<Measures[]> {
+  if (!plan || bucket === "hour") return measures(db, { ...q, to: until }, bucket, visits);
+  // Summaries that stop short of the part day leave more to read than that day. The whole days are then
+  // shown as they are: the last of them a little taller than the same hours would be.
+  if (plan.rest || !cut.part) return readMeasures(db, q, bucket, visits, plan);
+  const out = cut.partDay > plan.firstDay ? await readMeasures(db, q, bucket, visits, { ...plan, lastDay: cut.partDay - 1, rest: null }) : [];
+  const day = bucket === "month" ? Math.floor(cut.partDay / 100) * 100 : cut.partDay;
+  const m = out.find((x) => x.day === day);
+  if (m) { m.views += cut.part.views; m.visitors += cut.part.visitors; m.visits += cut.part.visits; m.bounces += cut.part.bounces; m.duration += cut.part.duration; }
+  else if (cut.part.visitors > 0) out.push({ day, hour: -1, ...cut.part });
   return out;
 }

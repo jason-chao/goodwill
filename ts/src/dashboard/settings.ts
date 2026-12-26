@@ -1,14 +1,17 @@
-// Signing in, and the settings pages: sites, ingest keys, accounts, and who is signed in. In this edition
-// these replace the command line, which a hosted installation does not have.
+// Signing in, a site's "Setup and settings" page, and the installation's settings: sites, accounts, and
+// who is signed in. In this edition these replace the command line, which a hosted installation does not have.
 import { Hono, type Context } from "hono";
-import { html } from "hono/html";
+import { html, raw } from "hono/html";
 import type { Access, User } from "../core/access.ts";
 import { MIN_PASSWORD } from "../core/access.ts";
 import type { Sites } from "../core/sites.ts";
 import type { Config, Db, Site } from "../core/types.ts";
+import { local, validTimezone } from "../core/time.ts";
 import { clearSummaries } from "./summary.ts";
-import { local } from "../core/time.ts";
-import { page, type Markup } from "./views.ts";
+import { lastEvent } from "./query.ts";
+import { clock, longDate, zoneOf } from "./period.ts";
+import { problem, publicUrlOf } from "./routes.ts";
+import { copyButton, page, siteHead, snippet, type Markup } from "./views.ts";
 
 const WHY: Record<string, string> = {
   busy: "Too many sign-in attempts. Wait a minute and try again.",
@@ -19,153 +22,264 @@ const WHY: Record<string, string> = {
 };
 
 export function signInPage(config: Config, methods: { service?: string; password: boolean }, opts: { error?: string; username?: string; why?: string } = {}): Markup {
-  const note = opts.error ?? (opts.why ? WHY[opts.why] : undefined);
+  const why = opts.why ? WHY[opts.why] : undefined;
   return page({
-    title: "Sign in", config,
-    body: html`<div class="login card">
-  <h1>Sign in</h1>
-  ${note ? html`<p class="${opts.error || opts.why !== "out" ? "error" : "muted"}" role="alert">${note}</p>` : ""}
-  ${methods.service ? html`<p><a class="pill" href="/api/signin/start" rel="nofollow">Sign in with ${methods.service}</a></p>` : ""}
-  ${methods.password ? html`<form method="post" action="/signin" style="display:grid;gap:8px">
-    ${methods.service ? html`<p class="muted">Or with a username and password kept here:</p>` : ""}
-    <label for="username">Username</label>
-    <input id="username" name="username" autocomplete="username" value="${opts.username ?? ""}" required ${methods.service ? "" : "autofocus"}>
-    <label for="password">Password</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required>
-    <button type="submit">Sign in</button>
-  </form>` : ""}
-  ${!methods.service && !methods.password ? html`<p class="muted">Nobody can sign in yet. Whoever runs this installation needs to set up a sign-in service or the emergency secret: see the installation notes.</p>` : ""}
+    title: "Sign in", config, bleed: true,
+    body: html`<div class="signin">
+  <div class="block">
+    <div class="w">goodwill</div>
+    <div class="stripes" aria-hidden="true"><i></i><i></i><i></i></div>
+  </div>
+  <div class="form">
+    <h1>Sign in</h1>
+    ${why && !opts.error ? html`<p class="error${opts.why === "out" ? " plain" : ""}" role="${opts.why === "out" ? "status" : "alert"}">${why}</p>` : ""}
+    ${methods.service ? html`<a class="btn wide" href="/api/signin/start" rel="nofollow">Sign in with ${methods.service}</a>` : ""}
+    ${methods.password ? html`<form method="post" action="/signin">
+      ${methods.service ? html`<p class="or">Or with a username and password kept here</p>` : ""}
+      ${opts.error ? html`<p class="error" role="alert">${opts.error}</p>` : ""}
+      <label class="field"><span>Username</span><input id="username" type="text" name="username" autocomplete="username" value="${opts.username ?? ""}" required${methods.service ? "" : raw(" autofocus")}></label>
+      <label class="field"><span>Password</span><input id="password" type="password" name="password" autocomplete="current-password" required></label>
+      <button class="btn${methods.service ? " ghost" : ""}" type="submit">Sign in</button>
+    </form>` : ""}
+    ${!methods.service && !methods.password ? html`<p>Nobody can sign in yet. Whoever runs this installation needs to set up a sign-in service or the emergency secret: see the installation notes.</p>` : ""}
+  </div>
 </div>`,
   });
 }
 
-const STYLE = html`<style>
-.settings { display: grid; gap: 16px; max-width: 860px; }
-.settings form.stack { display: grid; gap: 6px; max-width: 520px; }
-.settings form.stack label { color: var(--ink-2); font-size: 13px; margin-top: 6px; }
-.settings form.inline { display: inline; }
-.settings .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
-.settings .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; }
-.settings .checks label { color: var(--ink); font-size: 14px; margin: 0; }
-.settings select, .settings textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line, #ccc); border-radius: 6px; background: transparent; color: inherit; }
-.settings .key { font-size: 15px; word-break: break-all; user-select: all; }
-.settings .ok { color: var(--good, #1a7f37); font-weight: 600; margin: 0; }
-</style>`;
-
-const when = (ts: number, tz = "UTC") => { const l = local(ts, tz), p = (n: number) => String(n).padStart(2, "0"); return `${l.y}-${p(l.m)}-${p(l.d)} ${p(l.hour)}:${p(l.minute)}`; };
+/** "26 Dec 2026 10:29" */
+const when = (ts: number, tz = "UTC") => `${longDate(local(ts, tz))} ${clock(ts, tz)}`;
 const list = (v: unknown) => String(v ?? "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
 
 const SWITCHES: [keyof Site["settings"]["collect"], string][] = [
   ["referrer", "Referrer"], ["user_agent", "Browser, system and device"], ["screen", "Screen size"], ["language", "Language"],
   ["utm", "Campaign (UTM) tags"], ["props", "Event properties"], ["performance", "Page speed"], ["identify", "Ids from identify()"],
 ];
+const LOCATIONS: [string, string][] = [["none", "None"], ["country", "Country"], ["region", "Region"], ["city", "City"]];
+const IDENTITIES: [string, string][] = [["full", "Address and browser"], ["masked", "Address only"]];
+const SPANS: [string, string][] = [["day", "A day"], ["week", "A week"], ["month", "A month"], ["days", "A number of days"]];
 
-interface Note { ok?: string; error?: string; key?: string }
-const noteOf = (n: Note) => html`${n.error ? html`<p class="error" role="alert">${n.error}</p>` : ""}${n.ok ? html`<p class="ok" role="status">${n.ok}</p>` : ""}`;
+/**
+ * Every timezone this runtime knows, for choosing from, with UTC first. The one a site already has stays
+ * on the list even when the runtime does not offer it, so that saving the page does not change it.
+ */
+export function timezones(stored = ""): string[] {
+  let known: string[] = [];
+  try { known = (Intl as unknown as { supportedValuesOf(key: string): string[] }).supportedValuesOf("timeZone"); } catch { /* an older runtime: UTC and the stored one */ }
+  const out = ["UTC", ...known.filter((z) => z !== "UTC")];
+  if (stored && !out.includes(stored)) out.push(stored);
+  return out;
+}
+const zoneSelect = (id: string, chosen: string) => html`<select id="${id}" name="timezone" required>${timezones(chosen).map((z) => (z === chosen ? html`<option selected>${z}</option>` : html`<option>${z}</option>`))}</select>`;
+
+/** How long ago, in words, for something that happened at ts. */
+function ago(ts: number, now: number, tz: string): string {
+  const s = Math.max(0, now - ts);
+  if (s < 60) return "a few seconds ago";
+  if (s < 3600) { const m = Math.floor(s / 60); return `${m} ${m === 1 ? "minute" : "minutes"} ago`; }
+  if (s < 86400) { const h = Math.floor(s / 3600); return `${h} ${h === 1 ? "hour" : "hours"} ago`; }
+  return `on ${longDate(local(ts, tz))}`;
+}
+
+/**
+ * Something that cannot be undone. The button that does it is inside a <details>, so it takes two
+ * deliberate steps with or without script; choosing the first button again backs out.
+ */
+const ask = (button: string, kind: string, question: string, yes: string) => html`<details class="ask"><summary class="btn ${kind}"><span class="q">${button}</span><span class="x">Cancel</span></summary><b>${question}</b><button class="btn danger solid small" type="submit">${yes}</button></details>`;
+
+interface Note { ok?: string; error?: string; key?: string; saved?: boolean }
+type Ctx = Context<{ Variables: { user: User } }>;
 
 export function settingsRoutes(deps: { db: Db; sites: Sites; access: Access; config: Config; now(): number }): Hono<{ Variables: { user: User } }> {
-  const { sites, access, config } = deps;
+  const { db, sites, access, config } = deps;
   const app = new Hono<{ Variables: { user: User } }>();
   const csrf = (u: User) => html`<input type="hidden" name="csrf" value="${u.csrf}">`;
 
-  async function overview(c: Context<{ Variables: { user: User } }>, note: Note = {}, status: 200 | 400 = 200) {
+  async function overview(c: Ctx, note: Note = {}, status: 200 | 400 = 200) {
     const user = c.get("user");
-    const [all, accounts, people] = await Promise.all([sites.list(), access.accounts(), access.people()]);
+    const all = await sites.list(), accounts = config.noAccounts ? [] : await access.accounts(), people = await access.people();
     return c.html(page({
       title: "Settings", user, config,
-      body: html`${STYLE}<div class="settings">
-<div class="pagehead"><h1>Settings</h1></div>
-${noteOf(note)}
-<section class="card">
-  <div class="card-head"><h2>Sites</h2></div>
-  ${all.length === 0 ? html`<p class="empty">No sites yet. Add the first one below.</p>` : html`<div class="scroll"><table class="plain">
-    <thead><tr><th>Name</th><th>Website id</th><th>Domains</th><th>Timezone</th><th>Ingest key</th><th></th></tr></thead>
-    <tbody>${all.map((s) => html`<tr><th scope="row"><a href="/sites/${s.id}">${s.name}</a></th><td><code>${s.publicId}</code></td><td>${s.domains.join(", ") || "any"}</td><td>${s.timezone}</td><td>${s.ingestKeyHash ? "issued" : "none"}</td><td><a href="/settings/sites/${s.id}">Change</a></td></tr>`)}</tbody>
+      body: html`<h1 class="huge">Settings</h1>
+${note.error ? html`<p class="error" role="alert">${note.error}</p>` : ""}${note.ok ? html`<p class="saved" role="status"><i></i>${note.ok}</p>` : ""}
+<section class="sec" id="sites">
+  <h2>Sites</h2>
+  ${all.length === 0 ? html`<p class="empty">No sites yet. Add the first one below.</p>` : html`<div class="tablescroll"><table class="sitestable">
+    <thead><tr><th scope="col">Name</th><th scope="col">Website id</th><th scope="col">Domains</th><th scope="col">Timezone</th><th scope="col">Ingest key</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+    <tbody>${all.map((s) => html`<tr><td class="nm"><a href="/sites/${s.id}">${s.name}</a></td>
+      <td class="id"><span class="mono" id="id-${s.id}">${s.publicId}</span> ${copyButton(`id-${s.id}`, "Copy", `website id of ${s.name}`)}</td>
+      <td class="dom" data-l="Domains">${s.domains.join(", ") || "any"}</td><td class="tz" data-l="Timezone">${s.timezone}</td><td data-l="Ingest key">${s.ingestKeyHash ? "issued" : "none"}</td>
+      <td class="r"><a href="/sites/${s.id}/setup">Setup and settings<span class="sr"> of ${s.name}</span></a></td></tr>`)}</tbody>
   </table></div>`}
-  <form class="stack" method="post" action="/settings/sites">
-    ${csrf(user)}
-    <h3>Add a site</h3>
-    <label for="new-name">Name</label><input id="new-name" name="name" required maxlength="100">
-    <label for="new-domains">Domains it may be used on (separated by spaces; leave empty for any)</label><input id="new-domains" name="domains" placeholder="example.com">
-    <label for="new-tz">Timezone its days are counted in</label><input id="new-tz" name="timezone" value="UTC" required>
-    <div><button type="submit">Add site</button></div>
-  </form>
 </section>
-<section class="card">
-  <div class="card-head"><h2>Signing in</h2></div>
-  <div class="prose">
-    <p>${config.oidc ? html`People sign in with <strong>${config.oidc.name}</strong>, which decides who may enter.` : "No sign-in service is set up."}
-    ${config.adminSecret ? html` <strong>Emergency access is switched on</strong>: anyone holding the emergency secret can sign in as “admin”. Remove the secret from the host's settings when it is no longer needed.` : ""}</p>
-  </div>
-  ${config.noAccounts ? "" : html`<h3>Accounts kept here</h3>
-  ${accounts.length === 0 ? html`<p class="empty">None.</p>` : html`<table class="plain"><tbody>${accounts.map((a) => html`<tr><th scope="row">${a.username}</th><td class="muted">added ${when(a.created_at)} UTC</td>
-    <td><form class="inline" method="post" action="/settings/accounts/${a.id}/remove">${csrf(user)}<button class="plain" type="submit">Remove</button></form></td></tr>`)}</tbody></table>`}
-  <form class="stack" method="post" action="/settings/accounts" autocomplete="off">
-    ${csrf(user)}
-    <p class="muted">Add an account, or give an existing one a new password (which signs it out everywhere).</p>
-    <label for="acc-name">Username</label><input id="acc-name" name="username" required maxlength="40" autocomplete="off">
-    <label for="acc-pass">Password (at least ${MIN_PASSWORD} characters)</label><input id="acc-pass" name="password" type="password" required minlength="${MIN_PASSWORD}" autocomplete="new-password">
-    <div><button type="submit">Save account</button></div>
-  </form>`}
-  <h3>Signed in now</h3>
-  <table class="plain"><tbody>${people.map((p) => html`<tr><th scope="row">${p.who}</th><td class="muted">${p.method === "service" ? "sign-in service" : p.method}, ${p.devices} ${p.devices === 1 ? "session" : "sessions"}, last active ${when(p.seen)} UTC</td>
-    <td><form class="inline" method="post" action="/settings/people/end">${csrf(user)}<input type="hidden" name="sub" value="${p.sub}"><button class="plain" type="submit">Sign out</button></form></td></tr>`)}</tbody></table>
-</section>
+<div class="two">
+  <section class="sec" id="add">
+    <h2>Add a site</h2>
+    <form method="post" action="/settings/sites">
+      ${csrf(user)}
+      <label class="field"><span>Name</span><input type="text" name="name" required maxlength="100"></label>
+      <label class="field"><span>Domains it may be used on <small>separated by spaces; leave empty for any</small></span><input type="text" name="domains" placeholder="example.com"></label>
+      <label class="field"><span>Timezone <small>its days are counted in this</small></span>${zoneSelect("new-tz", "UTC")}</label>
+      <button class="btn" type="submit">Add site</button>
+    </form>
+  </section>
+  <section class="sec" id="signing-in">
+    <h2>Signing in</h2>
+    <p>${config.oidc ? html`People sign in with ${config.oidc.name}, which decides who may enter.` : "No sign-in service is set up."}
+    ${config.adminSecret ? html` <b>Emergency access is switched on</b>: anyone holding the emergency secret can sign in as “admin”. Remove the secret from the host's settings when it is no longer needed.` : ""}</p>
+    ${config.noAccounts ? "" : html`<h3>Accounts kept here</h3>
+    <ul class="people">
+      ${accounts.length === 0 ? html`<li><span class="sub">None.</span></li>` : accounts.map((a) => html`<li><span><b>${a.username}</b> <span class="sub">added ${when(a.created_at)} UTC</span></span>
+        <form method="post" action="/settings/accounts/${a.id}/remove">${csrf(user)}${ask("Remove", "danger small", `Remove the account ${a.username}? It is signed out everywhere.`, "Remove account")}</form></li>`)}
+    </ul>
+    <form class="account" method="post" action="/settings/accounts" autocomplete="off">
+      ${csrf(user)}
+      <p class="help">Add an account, or give an existing one a new password (which signs it out everywhere).</p>
+      <div class="g2">
+        <label class="field"><span>Username</span><input type="text" name="username" required maxlength="40" autocomplete="off"></label>
+        <label class="field"><span>Password <small>at least ${MIN_PASSWORD} characters</small></span><input type="password" name="password" required minlength="${MIN_PASSWORD}" autocomplete="new-password"></label>
+      </div>
+      <button class="btn ghost" type="submit">Save account</button>
+    </form>`}
+    <h3${config.noAccounts ? "" : raw(' class="gap"')}>Signed in now</h3>
+    <ul class="people">
+      ${people.map((p) => html`<li><span><b>${p.who}</b> <span class="sub">${p.method === "service" ? "sign-in service" : p.method}, ${p.devices} ${p.devices === 1 ? "session" : "sessions"}, last active ${when(p.seen)} UTC</span></span>
+        <form method="post" action="/settings/people/end">${csrf(user)}<input type="hidden" name="sub" value="${p.sub}">${ask("Sign out", "danger small", `End all of ${p.who}'s sessions? They will have to sign in again.`, "End sessions")}</form></li>`)}
+    </ul>
+    <p class="help">Sign out ends all of that person's sessions.</p>
+  </section>
 </div>`,
     }), status);
   }
 
-  async function sitePage(c: Context<{ Variables: { user: User } }>, site: Site, note: Note = {}, status: 200 | 400 = 200) {
-    const user = c.get("user"), s = site.settings, sel = (a: string, b: string) => (a === b ? "selected" : "");
+  // The forms of this page post to an address that ends in the name of the part that answers, so that
+  // the browser shows "Saved", the refusal, or the new key without the person having to look for it.
+  /** A site's "Setup and settings" page. shown holds what the form shows: the site as stored, or as just submitted and refused. */
+  async function sitePage(c: Ctx, site: Site, note: Note = {}, status: 200 | 400 = 200, shown: Site = site) {
+    const user = c.get("user"), s = shown.settings, now = deps.now(), tz = zoneOf(site);
+    const base = `/sites/${site.id}/setup`;
+    const at = publicUrlOf(c, config);
+    const latest = await lastEvent(db, site.id);
+    const span = /^(day|week|month)$/.test(shown.saltInterval) ? shown.saltInterval : "days";
+    const radios = (name: string, options: [string, string][], chosen: string) => html`<div class="seg">${options.map(([v, label]) => html`<label><input type="radio" name="${name}" value="${v}"${v === "days" ? raw(' class="days"') : ""}${v === chosen ? raw(" checked") : ""}><span>${label}</span></label>`)}</div>`;
     return c.html(page({
-      title: `${site.name} settings`, user, config,
-      body: html`${STYLE}<div class="settings">
-<div class="pagehead"><h1>${site.name}</h1></div>
-<p><a href="/settings">← All settings</a> · <a href="/sites/${site.id}">Dashboard</a> · <a href="/sites/${site.id}/setup">Tracking code</a></p>
-${noteOf(note)}
-${note.key ? html`<section class="card"><h2>New ingest key</h2><p>Copy it now. Only a fingerprint is kept, so it cannot be shown again.</p><p><code class="key">${note.key}</code></p></section>` : ""}
-<section class="card">
-  <form class="stack" method="post" action="/settings/sites/${site.id}">
-    ${csrf(user)}
-    <label for="name">Name</label><input id="name" name="name" value="${site.name}" required maxlength="100">
-    <label>Website id</label><code>${site.publicId}</code>
-    <label for="domains">Domains it may be used on (leave empty for any; *.example.com covers subdomains)</label><input id="domains" name="domains" value="${site.domains.join(" ")}">
-    <label for="timezone">Timezone its days are counted in</label><input id="timezone" name="timezone" value="${site.timezone}" required>
-    <label for="salt">How long a visitor stays recognisable (day, week, month, or a number of days such as 3d)</label><input id="salt" name="salt_interval" value="${site.saltInterval}" required>
-    <label for="location">Location kept with each event</label>
-    <select id="location" name="location">${["none", "country", "region", "city"].map((v) => html`<option value="${v}" ${sel(v, s.collect.location)}>${v}</option>`)}</select>
-    <label for="ip_mode">What identifies a visitor for the day</label>
-    <select id="ip_mode" name="ip_mode"><option value="full" ${sel("full", s.ip_mode)}>address and browser</option><option value="masked" ${sel("masked", s.ip_mode)}>shortened address only</option></select>
-    <label>Collected</label>
-    <div class="checks">${SWITCHES.map(([k, label]) => html`<label><input type="checkbox" name="collect_${k}" ${s.collect[k] ? "checked" : ""}> ${label}</label>`)}</div>
-    <label for="ignore">Addresses and ranges to ignore</label><input id="ignore" name="ignore_ips" value="${s.ignore_ips.join(" ")}" placeholder="192.0.2.10 2001:db8::/32">
-    <label for="trusted">Addresses of your own servers, trusted to send events for visitors without a key</label><input id="trusted" name="trusted_sources" value="${s.trusted_sources.join(" ")}">
-    <label for="keep">Query-string keys kept as part of a page's path</label><input id="keep" name="keep_query" value="${s.keep_query.join(" ")}">
-    <div><button type="submit">Save</button></div>
-  </form>
-  <p class="muted">A change can take half a minute to apply everywhere. A new salt interval starts when the current one ends.</p>
-</section>
-<section class="card">
-  <h2>Ingest key</h2>
-  <div class="prose"><p>A server holding this key may send events on behalf of visitors, and many at once. ${site.ingestKeyHash ? "A key has been issued." : "No key has been issued."} Issuing a new one cancels the old one.</p></div>
-  <div class="row">
-    <form method="post" action="/settings/sites/${site.id}/key">${csrf(user)}<button type="submit">Issue a new key</button></form>
-    ${site.ingestKeyHash ? html`<form method="post" action="/settings/sites/${site.id}/key/remove">${csrf(user)}<button class="plain" type="submit">Cancel the key</button></form>` : ""}
+      title: `${site.name} · Setup and settings`, user, config, head: siteHead(site, await sites.list(), "setup"),
+      body: html`<div class="settings">
+  <nav class="rail" aria-label="Sections">
+    <span class="grp">Setup</span>
+    <a href="#tracking" class="cur">Tracking code</a>
+    <a href="#events">Custom events</a>
+    <span class="grp">Settings</span>
+    <a href="#details">Site details</a>
+    <a href="#privacy">Privacy</a>
+    <a href="#collected">Collected</a>
+    <a href="#rules">Addresses and paths</a>
+    <a href="#key">Ingest key</a>
+  </nav>
+  <div class="cols">
+    ${note.error ? html`<p class="error" role="alert" id="saved">${note.error}</p>` : ""}
+    <form id="site-form" method="post" action="${base}#saved">
+      ${csrf(user)}
+      <section class="sec" id="tracking">
+        <h2>Tracking code</h2>
+        <p>Add this to the <span class="mono">&lt;head&gt;</span> of every page of ${site.domains.length > 0 ? site.domains.join(", ") : "the site"}.</p>
+        <pre class="code mono" id="snippet">${snippet(site, at.url)}</pre>
+        <p class="copyline">${copyButton("snippet")}</p>
+        ${at.assumed ? html`<p class="help"><span class="mono">${at.url}</span> is the address you are using now. If visitors' browsers reach this installation at another address, use that one instead.</p>` : ""}
+        <p class="status${latest ? " on" : ""}" role="status"><i></i><span>${latest
+          ? `Events are arriving. The latest came ${ago(latest.ts, now, tz)}${latest.host ? `, from ${latest.host}` : ""}.`
+          : "No events have arrived yet."} Checked at ${clock(now, tz)}.</span></p>
+        <p class="copyline"><a class="btn ghost small" href="${base}">Check again</a></p>
+      </section>
+
+      <section class="sec" id="events">
+        <h2>Custom events</h2>
+        <p>The tracker is Umami-compatible, so an event is sent by calling <span class="mono">umami.track</span> with a name and, if you wish, properties.</p>
+        <pre class="code mono" id="event-snippet">umami.track("signup", { plan: "free" })</pre>
+        <p class="copyline">${copyButton("event-snippet")}</p>
+      </section>
+
+      <section class="sec" id="details">
+        <h2>Site details</h2>
+        <div class="g2">
+          <label class="field"><span>Name</span><input type="text" name="name" value="${shown.name}" required maxlength="100"></label>
+          <label class="field"><span>Timezone <small>its days are counted in this</small></span>${zoneSelect("timezone", validTimezone(shown.timezone) ? shown.timezone : site.timezone)}</label>
+        </div>
+        <label class="field"><span>Domains it may be used on <small>separated by spaces; leave empty for any; *.example.com covers subdomains</small></span><input type="text" name="domains" value="${shown.domains.join(" ")}"></label>
+        <div class="field last"><span>Website id <small>cannot be changed</small></span>
+          <div class="copyrow"><span class="mono" id="website-id">${site.publicId}</span>${copyButton("website-id")}</div></div>
+      </section>
+
+      <section class="sec" id="privacy">
+        <h2>Privacy</h2>
+        <fieldset><legend>How long a visitor stays recognisable</legend>
+          ${radios("recognise", SPANS, span)}
+          <label class="field ifdays days-field"><span>Days</span><input type="number" name="recognise_days" min="1" max="366" value="${span === "days" ? String(parseInt(shown.saltInterval, 10) || 3) : "3"}"></label>
+          <p class="help">A change starts when the present day, week or month ends.</p>
+        </fieldset>
+        <fieldset><legend>Location kept with each event</legend>
+          ${radios("location", LOCATIONS, s.collect.location)}
+        </fieldset>
+        <fieldset class="last"><legend>What identifies a visitor for the day</legend>
+          ${radios("ip_mode", IDENTITIES, s.ip_mode)}
+        </fieldset>
+      </section>
+
+      <section class="sec" id="collected">
+        <h2>Collected</h2>
+        <div class="checks">
+          ${SWITCHES.map(([k, label]) => html`<label><input type="checkbox" name="collect_${k}"${s.collect[k] ? raw(" checked") : ""}>${label}</label>`)}
+        </div>
+      </section>
+
+      <section class="sec" id="rules">
+        <h2>Addresses and paths</h2>
+        <div class="g2">
+          <label class="field"><span>Addresses and ranges to ignore</span><textarea name="ignore_ips" placeholder="192.0.2.10 2001:db8::/32">${s.ignore_ips.join("\n")}</textarea></label>
+          <label class="field"><span>Your own servers trusted to send events without a key</span><textarea name="trusted_sources">${s.trusted_sources.join("\n")}</textarea></label>
+        </div>
+        <label class="field last"><span>Query-string keys kept as part of a page's path</span><input type="text" name="keep_query" value="${s.keep_query.join(" ")}"></label>
+      </section>
+    </form>
+
+    <section class="sec last" id="key">
+      <h2>Ingest key</h2>
+      ${note.key ? html`<div class="keynew" role="status"><p><b>New key issued. Copy it now: it will not be shown again.</b></p><div class="copyrow"><span class="mono" id="new-key">${note.key}</span>${copyButton("new-key")}</div></div>` : ""}
+      ${note.ok ? html`<p class="status on" role="status"><i></i><span>${note.ok}</span></p>` : ""}
+      <div class="keybox">
+        <p><b class="keyline">${site.ingestKeyHash ? "A key is in use." : "None issued."}</b> A server holding this key may send events on behalf of visitors.</p>
+        <div class="acts">
+          ${site.ingestKeyHash ? html`<form method="post" action="${base}/key#key">${csrf(user)}${ask("Issue a new key", "ghost", "Issue a new key? The present key stops working at once.", "Issue a new key")}</form>
+          <form method="post" action="${base}/key/remove#key">${csrf(user)}${ask("Remove key", "danger", "Remove the key? Servers using it will be refused.", "Remove key")}</form>`
+            : html`<form method="post" action="${base}/key#key">${csrf(user)}<button class="btn ghost" type="submit">Issue a key</button></form>`}
+        </div>
+      </div>
+      ${site.ingestKeyHash ? html`<p class="help copyline">Issuing a new key cancels the old one.</p>` : ""}
+      <div class="savebar"${note.error ? "" : raw(' id="saved"')}><button class="btn" type="submit" form="site-form">Save ${site.name}</button>${note.saved ? html`<span class="saved" role="status"><i></i>Saved at ${clock(now, tz)}</span>` : ""}<a href="/sites/${site.id}">Back to its overview</a></div>
+      <p class="help copyline">A change can take half a minute to apply everywhere.</p>
+    </section>
   </div>
-</section>
 </div>`,
     }), status);
   }
 
   /** The posted form, once it is known to come from one of our own pages. */
-  async function form(c: Context<{ Variables: { user: User } }>): Promise<Record<string, string> | null> {
+  async function form(c: Ctx): Promise<Record<string, string> | null> {
     const body = await c.req.parseBody().catch(() => ({}));
     const f: Record<string, string> = {};
     for (const [k, v] of Object.entries(body)) if (typeof v === "string") f[k] = v;
     return access.ownForm(c, c.get("user"), f.csrf) ? f : null;
   }
   const refused = (c: Context) => c.text("cross-site request refused", 403);
-  const siteOf = async (c: Context) => { const id = Number(c.req.param("id")); return Number.isInteger(id) && id > 0 ? sites.byId(id) : null; };
+  const missing = (c: Context) => problem(c, "notfound", config);
+  const siteOf = async (c: Context) => { const id = c.req.param("id") ?? ""; return /^[0-9]+$/.test(id) && Number(id) > 0 && Number.isSafeInteger(Number(id)) ? sites.byId(Number(id)) : null; };
+
+  /** The recognisable period the form asks for, as it is stored: day, week, month, or a number of days such as 3d. */
+  function saltOf(f: Record<string, string>, site: Site): string {
+    if (f.recognise === "days") return `${(f.recognise_days ?? "").trim()}d`;
+    if (f.recognise !== undefined) return f.recognise;
+    return f.salt_interval !== undefined ? f.salt_interval.trim() : site.saltInterval;
+  }
 
   app.get("/settings", (c) => overview(c));
 
@@ -174,51 +288,59 @@ ${note.key ? html`<section class="card"><h2>New ingest key</h2><p>Copy it now. O
     if (!f) return refused(c);
     try {
       const site = await sites.create({ name: (f.name ?? "").slice(0, 100), domains: list(f.domains), timezone: (f.timezone ?? "").trim() });
-      return c.redirect(`/settings/sites/${site.id}`, 303);
+      return c.redirect(`/sites/${site.id}/setup`, 303);
     } catch (e) { return overview(c, { error: `Not added: ${(e as Error).message}.` }, 400); }
   });
 
-  app.get("/settings/sites/:id", async (c) => { const s = await siteOf(c); return s ? sitePage(c, s) : c.notFound(); });
+  app.get("/sites/:id/setup", async (c) => { const s = await siteOf(c); return s ? sitePage(c, s) : missing(c); });
+  // Where a site's settings used to be.
+  app.get("/settings/sites/:id", async (c) => { const s = await siteOf(c); return s ? c.redirect(`/sites/${s.id}/setup`, 303) : missing(c); });
 
-  app.post("/settings/sites/:id", async (c) => {
+  const save = async (c: Ctx) => {
     const f = await form(c), site = await siteOf(c);
     if (!f) return refused(c);
-    if (!site) return c.notFound();
+    if (!site) return missing(c);
     const next: Site = {
-      ...site, name: (f.name ?? "").slice(0, 100), domains: list(f.domains), timezone: (f.timezone ?? "").trim(), saltInterval: (f.salt_interval ?? "").trim(),
+      ...site, name: (f.name ?? "").slice(0, 100), domains: list(f.domains), timezone: (f.timezone ?? "").trim(), saltInterval: saltOf(f, site),
       settings: {
-        collect: { ...site.settings.collect, location: f.location as never, ...Object.fromEntries(SWITCHES.map(([k]) => [k, f[`collect_${k}`] === "on"])) },
-        ip_mode: f.ip_mode as never, ignore_ips: list(f.ignore_ips), trusted_sources: list(f.trusted_sources), keep_query: list(f.keep_query),
+        collect: { ...site.settings.collect, location: (f.location ?? site.settings.collect.location) as never, ...Object.fromEntries(SWITCHES.map(([k]) => [k, f[`collect_${k}`] === "on"])) },
+        ip_mode: (f.ip_mode ?? site.settings.ip_mode) as never, ignore_ips: list(f.ignore_ips), trusted_sources: list(f.trusted_sources), keep_query: list(f.keep_query),
       },
     };
-    try { await sites.update(next); } catch (e) { return sitePage(c, site, { error: `Not saved: ${(e as Error).message}.` }, 400); }
+    if (f.recognise === "days" && !/^[1-9][0-9]{0,2}d$/.test(next.saltInterval)) return sitePage(c, site, { error: "Not saved: the number of days a visitor stays recognisable must be a whole number, 1 or more." }, 400, next);
+    try { await sites.update(next); } catch (e) { return sitePage(c, site, { error: `Not saved: ${(e as Error).message}.` }, 400, next); }
     // Days already counted up were counted under the old day boundaries or salt interval.
-    if (next.timezone !== site.timezone || next.saltInterval !== site.saltInterval) await clearSummaries(deps.db, site.id);
-    return sitePage(c, (await sites.byId(site.id))!, { ok: "Saved." });
-  });
-
-  app.post("/settings/sites/:id/key", async (c) => {
+    if (next.timezone !== site.timezone || next.saltInterval !== site.saltInterval) await clearSummaries(db, site.id);
+    return sitePage(c, (await sites.byId(site.id))!, { saved: true });
+  };
+  const issueKey = async (c: Ctx) => {
     const f = await form(c), site = await siteOf(c);
     if (!f) return refused(c);
-    if (!site) return c.notFound();
+    if (!site) return missing(c);
     const key = await sites.newIngestKey(site.id);
     c.header("Cache-Control", "no-store");
     return sitePage(c, (await sites.byId(site.id))!, { key });
-  });
-  app.post("/settings/sites/:id/key/remove", async (c) => {
+  };
+  const removeKey = async (c: Ctx) => {
     const f = await form(c), site = await siteOf(c);
     if (!f) return refused(c);
-    if (!site) return c.notFound();
+    if (!site) return missing(c);
     await sites.removeIngestKey(site.id);
     return sitePage(c, (await sites.byId(site.id))!, { ok: "The key no longer works." });
-  });
+  };
+  // The second address of each is where these forms used to post to.
+  for (const base of ["/sites/:id/setup", "/settings/sites/:id"]) {
+    app.post(base, save);
+    app.post(`${base}/key`, issueKey);
+    app.post(`${base}/key/remove`, removeKey);
+  }
 
   app.post("/settings/accounts", async (c) => {
     const f = await form(c);
     if (!f) return refused(c);
     if (config.adminSecret && (f.username ?? "").trim().toLowerCase() === "admin") return overview(c, { error: "The name “admin” is taken by emergency access while that is switched on." }, 400);
-    const problem = await access.setAccount(f.username ?? "", f.password ?? "");
-    return problem ? overview(c, { error: problem }, 400) : overview(c, { ok: "Account saved." });
+    const problemWith = await access.setAccount(f.username ?? "", f.password ?? "");
+    return problemWith ? overview(c, { error: problemWith }, 400) : overview(c, { ok: "Account saved." });
   });
   app.post("/settings/accounts/:id/remove", async (c) => {
     const f = await form(c);
