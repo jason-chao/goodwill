@@ -32,7 +32,7 @@ The TypeScript edition is in `ts/`. Run `npm test`, `npm run typecheck` and `npm
 | `src/dashboard` | The dashboard's queries and pages, and the settings pages |
 | `src/worker.ts`, `src/node.ts` | The two hosts: Cloudflare Workers with D1, and a server with a SQLite file. Only these know which one it is |
 | `schema.sql` | The whole database, safe to run again |
-| `public/` | The tracker, a copy of the Go edition's, which CI compares; and the dashboard's stylesheet and script, which are this edition's own until the Go edition follows its design |
+| `public/` | The tracker, a copy of the Go edition's, which CI compares; and the dashboard's stylesheet and script |
 
 ## Two editions, one behaviour
 
@@ -44,12 +44,12 @@ What both editions must do alike is written as data in `spec/`, and each edition
 - **Tests come with the change.** Numbers shown on the dashboard are checked against a small dataset counted by hand in `internal/store/query_test.go`.
 - **Keep it small.** A new dependency or a new background process needs a good reason.
 - **Nothing server-only in the Cloudflare build.** Above all no location database or reader: Cloudflare already says where a visitor is. `npm run check:bundle` enforces it.
-- **Every page of a site goes through the access gate.** In the TypeScript edition, `ts/src/dashboard/gate.ts` decides from the address who may have a page, before any page is made; a page never looks a site up for itself. A new address under `/sites/:id` must be added to the grid in `ts/test/access.test.ts`, which fails until it is, and which says what each kind of person gets from it.
+- **Every page of a site goes through the access gate.** One place decides from the address who may have a page, before any page is made: `ts/src/dashboard/gate.ts`, and `go/internal/dashboard/gate.go`. A page never looks a site up for itself. A new address must be added to the grid in `ts/test/access.test.ts` or `go/internal/dashboard/gate_test.go`, which fails until it is, and which says what each kind of person gets from it.
 - **Keep examples generic.** Use `example.com` and the address ranges reserved for documentation (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`). Do not commit hostnames, addresses or settings from a real installation.
 
 ## The dashboard's design
 
-The TypeScript edition's dashboard follows the Bauhaus and Metro tradition: flat blocks of colour on a grid, with type doing the work of boxes and lines. Whenever a page or a part of one is added or changed, it keeps to these rules, and the change is checked against them before it goes in.
+The dashboard, in both editions, follows the Bauhaus and Metro tradition: flat blocks of colour on a grid, with type doing the work of boxes and lines. Whenever a page or a part of one is added or changed, it keeps to these rules, and the change is checked against them before it goes in.
 
 - **Content before chrome.** The figures and the words people came for are the interface. No frame, icon, shadow or ornament that carries no information.
 - **No unnecessary words.** A label that repeats what its contents already say is left out. A sentence of explanation is there only where someone would otherwise go wrong. Say a thing once.

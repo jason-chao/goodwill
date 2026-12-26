@@ -24,7 +24,7 @@ client_ip_header = "X-Forwarded-For"
 # Default: none.                                           GOODWILL_PUBLIC_URL
 public_url = "https://stats.example.com"
 
-# Mark the dashboard session cookie HTTPS-only. Turn this on when the
+# Mark the dashboard's cookies HTTPS-only. Turn this on when the
 # dashboard is served over HTTPS.                      GOODWILL_SECURE_COOKIES
 secure_cookies = false
 

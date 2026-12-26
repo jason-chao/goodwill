@@ -283,32 +283,53 @@ type User struct {
 	ID           int64
 	Username     string
 	PasswordHash string
+	Admin        bool
 }
 
-// UpsertUser creates the user or replaces its password hash.
-func (s *Store) UpsertUser(username, passwordHash string) error {
-	_, err := s.w.Exec(`insert into users (username, password_hash, created_at) values (?, ?, ?)
+// UpsertUser creates the user or replaces its password hash. While there is
+// no administrator, the account being saved becomes one, and madeAdmin says
+// so: otherwise nobody could see anything on a new server.
+func (s *Store) UpsertUser(username, passwordHash string) (madeAdmin bool, err error) {
+	tx, err := s.w.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`insert into users (username, password_hash, created_at) values (?, ?, ?)
 		on conflict (username) do update set password_hash = excluded.password_hash`,
-		username, passwordHash, time.Now().Unix())
-	return err
+		username, passwordHash, time.Now().Unix()); err != nil {
+		return false, err
+	}
+	res, err := tx.Exec(`update users set admin = 1 where username = ?
+		and not exists (select 1 from users where admin = 1)`, username)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, tx.Commit()
 }
 
 // UserByName returns the named user, or nil.
 func (s *Store) UserByName(username string) (*User, error) {
 	var u User
-	err := s.r.QueryRow(`select id, username, password_hash from users where username = ?`, username).
-		Scan(&u.ID, &u.Username, &u.PasswordHash)
+	err := s.r.QueryRow(`select id, username, password_hash, admin from users where username = ?`, username).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Admin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	return &u, err
 }
 
-// AuthSession is a signed-in dashboard session.
+// AuthSession is a signed-in dashboard session, with what its user may see
+// as it stands at the moment of the request.
 type AuthSession struct {
 	UserID   int64
 	Username string
 	CSRF     string
+	Admin    bool
+	// Access holds the level for each site given to this user. It is empty
+	// for an administrator, who needs no list.
+	Access map[int64]string
 }
 
 func (s *Store) CreateAuthSession(tokenHash []byte, userID int64, csrf string, ttl time.Duration) error {
@@ -321,13 +342,20 @@ func (s *Store) CreateAuthSession(tokenHash []byte, userID int64, csrf string, t
 // AuthSession returns the unexpired session for tokenHash, or nil.
 func (s *Store) AuthSession(tokenHash []byte) (*AuthSession, error) {
 	var a AuthSession
-	err := s.r.QueryRow(`select u.id, u.username, a.csrf from auth_sessions a join users u on u.id = a.user_id
+	err := s.r.QueryRow(`select u.id, u.username, a.csrf, u.admin from auth_sessions a join users u on u.id = a.user_id
 		where a.token_hash = ? and a.expires_at > ?`, tokenHash, time.Now().Unix()).
-		Scan(&a.UserID, &a.Username, &a.CSRF)
+		Scan(&a.UserID, &a.Username, &a.CSRF, &a.Admin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	return &a, err
+	if err != nil || a.Admin {
+		return &a, err
+	}
+	a.Access, err = s.accessOf(a.UserID)
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
 }
 
 func (s *Store) DeleteAuthSession(tokenHash []byte) error {

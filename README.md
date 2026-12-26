@@ -9,12 +9,12 @@ goodwill is a single program with a built-in database. It has no other services 
 - **Private by design.** No cookies. Visitor addresses and user agents are never stored; visitors are counted with a salted hash, and the salt is replaced every day and thrown away.
 - **Custom events with typed properties.** Numbers stay numbers, so they can be totalled and averaged.
 - **You choose what is collected.** Referrer, browser, screen size, language, location detail and more can be switched off for each site.
-- **Each site for its own team.** In the TypeScript edition a person sees only the sites they were given, as a viewer of its figures or a manager of its settings.
+- **Each site for its own team.** A person sees only the sites they were given, as a viewer of its figures or a manager of its setup.
 - **A dashboard that stays private.** It listens on its own address, separate from the public endpoint, so it can be kept on a private network.
 
 ## Two editions
 
-goodwill comes in two editions that live side by side in this repository. They accept the same requests, keep events in the same tables, count the same numbers on their dashboards, and are held to the same [shared test cases](spec/). The TypeScript edition's dashboard has a newer design, which the Go edition will follow.
+goodwill comes in two editions that live side by side in this repository. They accept the same requests, keep events in the same tables, count the same numbers on their dashboards, and are held to the same [shared test cases](spec/).
 
 | | [Go edition](go/) | [TypeScript edition](ts/) |
 |---|---|---|
@@ -22,8 +22,8 @@ goodwill comes in two editions that live side by side in this repository. They a
 | Suits | A small server you already run | Not running a server at all; or signing in through a central service |
 | Managing sites and keys | Command line | Settings page |
 | Location | Built-in country database | What Cloudflare (or your proxy) already knows; a database only on your own server, if you supply one |
-| Network operator, timezone and connection details | Not kept | Kept when the host or a trusted sender provides them |
-| Per-site access (viewers and managers of a site) | No: everyone signed in sees every site | Yes |
+| Network operator, timezone and connection details | Kept when a trusted sender provides them | Kept when the host or a trusted sender provides them |
+| Who may see which site | Set from the command line | Set on the People page |
 | Install | [go/docs/install.md](go/docs/install.md) | [ts/docs/install.md](ts/docs/install.md) |
 
 The rest of this page describes the Go edition unless it says otherwise.

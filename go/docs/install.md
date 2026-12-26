@@ -22,6 +22,8 @@ This produces one static binary, `./goodwill`, with a country database built in.
 
 The database file (`goodwill.db` in the current directory, unless configured otherwise) is created on first use.
 
+The first user added is an **administrator**, who sees every site. Users added after that see nothing until they are given a site: see [Who may see what](#who-may-see-what).
+
 goodwill listens on two addresses:
 
 | Listener | Default | Serves |
@@ -65,6 +67,30 @@ Keep the admin listener on loopback or on a private network address. Common arra
 - **Private network:** set `admin_listen` to the server's address on a VPN or other private network, so that only devices on that network can connect.
 
 The dashboard always asks for a username and password as well. If you serve it over HTTPS, set `secure_cookies = true`.
+
+## Who may see what
+
+| | Sees |
+|---|---|
+| Administrator | Every site, including ones added later |
+| Manager of a site | That site's figures and its setup page, with the website ID and the tracking snippet |
+| Viewer of a site | That site's figures |
+
+Someone who has not been given a site is told it does not exist, exactly as for a site that really does not. Changes take effect on the person's next page; nobody has to sign in again.
+
+```sh
+./goodwill user list                          # every user, and the sites each may see
+./goodwill site list                          # the number of each site
+./goodwill user add sam                       # a new user, who sees nothing yet
+./goodwill user grant sam 2 viewer            # sam may see the figures of site 2
+./goodwill user grant sam 2 manager           # ... and now its setup page too
+./goodwill user revoke sam 2                  # take site 2 away again
+./goodwill user admin sam on                  # sam sees every site
+./goodwill user admin sam off
+./goodwill user remove sam                    # delete the account and end its sessions
+```
+
+There is always at least one administrator: the last one cannot be made an ordinary user or removed. Sites and their settings are changed with `goodwill site`, by whoever can run commands on the server; no level in the dashboard gives that.
 
 ## Running as a service
 
@@ -124,6 +150,8 @@ The copy leaves out the [salts](../../docs/privacy.md#how-visitors-are-counted),
 ## Upgrading
 
 Replace the binary and restart. Any database changes are applied automatically at startup. Take a backup first.
+
+Upgrading from a version in which everyone saw every site: **every account that already exists becomes an administrator**, so nobody loses anything. Run `goodwill user list` afterwards, and use `goodwill user admin NAME off` and `goodwill user grant` for anyone who should see less.
 
 ## Memory and disk
 

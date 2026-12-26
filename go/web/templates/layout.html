@@ -1,110 +1,154 @@
 {{define "top"}}<!doctype html>
-<html lang="en">
+<html lang="en"{{if .Theme}} data-theme="{{.Theme}}"{{end}}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
 <title>{{.Title}} · goodwill</title>
-<link rel="stylesheet" href="/static/vendor/uplot.min.css">
-<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/app.css?v={{.Version}}">
 <script src="/static/vendor/htmx.min.js" defer></script>
-<script src="/static/vendor/uplot.min.js" defer></script>
-<script src="/static/app.js" defer></script>
+<script src="/static/app.js?v={{.Version}}" defer></script>
 </head>
 <body>
-<header class="topbar">
-  <a class="brand" href="/">goodwill</a>
-  {{if .Username}}<form method="post" action="/logout">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
+{{if not .Bleed}}<header class="top wrap">
+  <a class="brand" href="/"><i></i>goodwill</a>
+  {{if .Username}}<nav aria-label="Account">
     <span class="who">{{.Username}}</span>
-    <button class="plain" type="submit">Sign out</button>
-  </form>{{end}}
-</header>
-<main>
+    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form>
+  </nav>{{end}}
+</header>{{end}}
+{{end}}
+
+{{define "main"}}<main>
+{{if not .Bleed}}<div class="wrap">{{end}}
 {{end}}
 
 {{define "bottom"}}
+{{if not .Bleed}}</div>{{end}}
 </main>
-<footer class="foot">
-  <span>goodwill {{.Version}}</span>
-</footer>
+<footer class="foot wrap"><div><span>goodwill {{.Version}}</span>
+<form class="themes" method="post" action="/theme"><span class="pivot" role="group" aria-label="Theme">{{range .Themes}}<button type="submit" name="theme" value="{{.Value}}" aria-pressed="{{.Pressed}}">{{.Label}}</button>{{end}}</span></form>
+{{if .Username}}<span class="me">Signed in as {{.Username}}</span>{{end}}</div></footer>
 </body>
 </html>
 {{end}}
 
-{{define "sitenav"}}
-<nav class="subnav" aria-label="Site sections">
-  <a href="/sites/{{.Site.ID}}"{{if eq .Tab "overview"}} aria-current="page"{{end}}>Overview</a>
-  <a href="/sites/{{.Site.ID}}/realtime"{{if eq .Tab "realtime"}} aria-current="page"{{end}}>Realtime</a>
-  <a href="/sites/{{.Site.ID}}/setup"{{if eq .Tab "setup"}} aria-current="page"{{end}}>Setup</a>
-</nav>
+{{/* The top of a site's pages: every site as a row of names, the present one in full ink, then the parts of this site. */}}
+{{define "sitehead"}}<div class="wrap">
+  <nav class="pivot sites" aria-label="Sites">
+    {{range .Sites}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a>
+    {{end}}<a href="/" class="add">All sites</a>
+  </nav>
+  <p class="domain">{{if .Site.Domains}}{{join .Site.Domains ", "}}{{else}}Any domain{{end}}</p>
+  <nav class="pivot sub" aria-label="This site">
+    <a href="/sites/{{.Site.ID}}"{{if eq .Tab "overview"}} aria-current="page"{{end}}>Overview</a>
+    <a href="/sites/{{.Site.ID}}/realtime"{{if eq .Tab "realtime"}} aria-current="page"{{end}}>Realtime</a>
+    {{if .CanSetup}}<a href="/sites/{{.Site.ID}}/setup"{{if eq .Tab "setup"}} aria-current="page"{{end}}>Setup</a>{{end}}
+  </nav>
+  <div class="rule"></div>
+</div>
 {{end}}
 
-{{define "panel"}}
-<div class="card-head">
-  <h2>{{.Title}}</h2>
-  {{if gt (len .Tabs) 1}}<div class="tabs">
-    {{range .Tabs}}<button type="button" aria-pressed="{{.Active}}" hx-get="{{.URL}}" hx-target="#card-{{$.CardID}}" hx-swap="innerHTML">{{.Label}}</button>{{end}}
-  </div>{{end}}
-</div>
-{{if .Rows}}
-<table class="bars">
-  <thead><tr>
-    <th scope="col">{{.Header}}</th>
-    <th scope="col" class="n">Visitors</th>
-    {{if .CountHeader}}<th scope="col" class="n">{{.CountHeader}}</th>{{end}}
-  </tr></thead>
-  <tbody>
-  {{range .Rows}}<tr>
-    <td class="label"><span class="bar" style="width: {{pctw .Pct}}%"></span><a href="{{.URL}}" title="Show only {{.Label}}"{{if .Country}} data-country="{{.Country}}"{{end}}>{{.Label}}</a>{{if .PropsURL}}<button type="button" class="plain small" hx-get="{{.PropsURL}}" hx-target="#props" hx-swap="innerHTML show:top">Properties</button>{{end}}</td>
-    <td class="n">{{num .Visitors}}</td>
-    {{if $.CountHeader}}<td class="n">{{num .Count}}</td>{{end}}
-  </tr>{{end}}
-  </tbody>
-</table>
-{{if .MoreURL}}<button type="button" class="plain more" hx-get="{{.MoreURL}}" hx-target="#card-{{.CardID}}" hx-swap="innerHTML">Show all</button>{{end}}
+{{/* The inside of one breakdown panel. Sent on its own when a tab or "Show all" is chosen. */}}
+{{define "panel"}}<h2>{{.Title}}</h2>
+{{if gt (len .Tabs) 1}}<div class="pivot" role="tablist" aria-label="{{.Title}}">
+  {{range .Tabs}}<button type="button" role="tab" aria-selected="{{.Active}}" tabindex="{{if .Active}}0{{else}}-1{{end}}" hx-get="{{.URL}}" hx-target="#p-{{$.CardID}}" hx-swap="innerHTML">{{.Label}}</button>
+  {{end}}</div>
+<div role="tabpanel" aria-label="{{.Selected}}">{{template "rows" .}}</div>{{else}}{{template "rows" .}}{{end}}
+{{if .MoreURL}}<p class="more"><a href="{{.MoreURL}}" hx-get="{{.MoreURL}}" hx-target="#p-{{.CardID}}" hx-swap="innerHTML">{{.MoreLabel}}</a></p>{{end}}
 {{template "geocredit" .GeoCredit}}
-{{else}}<p class="empty">Nothing recorded for this period.</p>{{end}}
 {{end}}
+
+{{define "rows"}}<div class="colhead{{if and .Events .Rows}} ev{{end}}"><span>{{.Header}}</span><span>Visitors</span>{{if .CountHeader}}<span>{{.CountHeader}}</span>{{end}}</div>
+{{if .Rows}}<ul class="rows">
+  {{range .Rows}}<li><a class="row" href="{{.URL}}"{{if .Chosen}} aria-current="true"{{end}}><span class="lab">{{.Label}}<small>{{if .Chosen}}remove filter{{else}}filter by this{{end}}</small></span><span class="n{{if not $.CountHeader}} only{{end}}">{{num .Visitors}}</span>{{if $.CountHeader}}<span class="n second">{{num .Count}}</span>{{end}}<span class="bar" style="{{width .Pct}}"></span></a>{{if .PropsURL}}<a class="props" href="{{.PropsPage}}" hx-get="{{.PropsURL}}" hx-target="#p-props" hx-swap="innerHTML"{{if .PropsOpen}} aria-current="true"{{end}}>Properties<span class="sr"> of {{.Label}}</span></a>{{end}}</li>
+  {{end}}</ul>{{else}}<p class="empty">Nothing recorded in this period.</p>{{end}}{{end}}
 
 {{define "geocredit"}}{{if .}}<p class="credit">{{if .URL}}<a href="{{.URL}}" rel="noopener" target="_blank">{{.Text}}</a>{{else}}{{.Text}}{{end}}</p>{{end}}{{end}}
 
-{{define "props"}}
-<div class="card-head"><h2>Properties of “{{.Name}}”</h2></div>
-{{if .Props}}
-<div class="props">
-{{range .Props}}<section>
-  <h3>{{.Key}} <span class="muted">in {{num .Count}} events</span></h3>
-  {{if .Numeric}}<p class="numstats">Total <strong>{{float .Sum}}</strong> · Average <strong>{{float .Avg}}</strong> · Lowest <strong>{{float .Min}}</strong> · Highest <strong>{{float .Max}}</strong></p>{{end}}
-  <table class="plain">
-    <thead><tr><th scope="col">Value</th><th scope="col" class="n">Events</th><th scope="col" class="n">Visitors</th></tr></thead>
-    <tbody>{{range .Values}}<tr><td>{{.Value}}</td><td class="n">{{num .Count}}</td><td class="n">{{num .Visitors}}</td></tr>{{end}}</tbody>
-  </table>
-</section>{{end}}
-</div>
-{{else}}<p class="empty">This event was sent without properties in this period.</p>{{end}}
+{{/* The inside of the "Event properties" panel: what was sent with one custom event. */}}
+{{define "props"}}<h2>Event properties</h2>
+{{if not .Name}}<div class="nodata"><p class="empty">Choose “Properties” beside an event to see what was sent with it.</p></div>
+{{else}}<p class="sub">Sent with “{{.Name}}”. Choose “Properties” beside an event to change this.</p>
+{{if .Props}}<div class="propgrid">{{range .Props}}<div><h3>{{.Key}} <span class="sub">{{if .Numeric}}a number, {{end}}in {{num .Count}} {{if eq .Count 1}}event{{else}}events{{end}}</span></h3>
+{{if .Numeric}}<div class="amount"><div><b class="num">{{float .Sum}}</b><span>Total</span></div><div><b class="num">{{float .Avg}}</b><span>Average</span></div><div><b class="num">{{float .Min}}</b><span>Lowest</span></div><div><b class="num">{{float .Max}}</b><span>Highest</span></div></div>
+{{else}}<div class="colhead"><span>Value</span><span>Visitors</span><span>Events</span></div>
+<ul class="rows">{{range .Values}}<li><div class="row"><span class="lab">{{.Value}}</span><span class="n">{{num .Visitors}}</span><span class="n second">{{num .Count}}</span><span class="bar" style="{{width .Pct}}"></span></div></li>{{end}}</ul>{{end}}</div>{{end}}</div>
+{{else}}<div class="nodata"><p class="empty">This event was sent without properties in this period.</p></div>{{end}}
+{{end}}{{end}}
+
+{{/* A strip of bars, one a minute or a day; the last is still filling up. */}}
+{{define "strip"}}{{range .}}<b{{if .Last}} class="hatch"{{end}} style="{{height .Height}}"></b>{{end}}{{end}}
+
+{{/* The chart of the chosen measure, drawn here so that it needs no script, with its figures as a table beside it. */}}
+{{define "chart"}}<section class="swap" aria-labelledby="chart-title">
+  <div class="charthead">
+    <h2 id="chart-title">{{.Title}}</h2>
+    <div class="legend">
+      <span><i class="c-{{.Colour}}"></i>This period</span>
+      <span><i class="prev"></i>{{.PrevLabel}}</span>
+      {{if .PartialLabel}}<span><i class="hatch c-{{.Colour}}"></i>{{.PartialLabel}}</span>{{end}}
+      <details class="astable"><summary><span class="closed">Show as a table</span><span class="opened">Show as a chart</span></summary></details>
+    </div>
+  </div>
+  <p class="readout num" id="readout" aria-live="polite">{{.Hint}}</p>
+  <div class="chart" id="chart" tabindex="0" role="group" aria-label="Bar chart of {{lower .Title}}. Use the left and right arrow keys to read each bar; the figures are also given as a table.">
+    <div class="ys" aria-hidden="true">{{range .YTicks}}<span class="yt num" style="{{.Style}}">{{.Label}}</span>{{end}}</div>
+    <svg aria-hidden="true" focusable="false">
+      <defs><pattern id="h-{{.Colour}}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="5" style="{{.Fill}}"/></pattern></defs>
+      {{range .YTicks}}{{if .Line}}<line class="grid" x1="0" x2="100%" y1="{{.Y}}" y2="{{.Y}}"/>{{end}}{{end}}
+      {{range .Slots}}<rect class="slot" x="{{.X}}" y="0" width="{{.W}}" height="100%" data-label="{{.Label}}" data-now="{{.Now}}" data-prev="{{.Prev}}"><title>{{.Label}}: {{.Now}}{{if .Prev}}; {{.Prev}}{{end}}</title></rect>
+      {{end}}{{range .PrevBars}}<rect class="prev" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}"/>
+      {{end}}{{range .CurBars}}<rect class="cur {{if .Partial}}h{{else}}c{{end}}-{{$.Colour}}"{{if .Partial}} style="{{$.Hatch}}"{{end}} x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}"/>
+      {{end}}{{if .Future}}<line class="future" x1="{{.FutureX}}" x2="{{.FutureX}}" y1="0" y2="100%"/>
+      {{if .FutureLabel}}<text x="{{.FutureX}}" dx="8" y="12">{{.FutureLabel}}</text>{{end}}{{end}}
+    </svg>
+    <div class="xs num" aria-hidden="true">{{range .XTicks}}<span class="{{.Class}}" style="{{.Style}}">{{.Label}}</span>{{end}}</div>
+  </div>
+  <div class="tablewrap" tabindex="0" role="region" aria-label="Chart figures as a table">
+    <table>
+      <thead><tr><th scope="col">{{.UnitColumn}}</th><th scope="col" class="r">{{.MeasureLabel}}, this period</th><th scope="col" class="r">{{.MeasureLabel}}, {{.PrevWord}}</th></tr></thead>
+      <tbody>{{range .Rows}}<tr><td>{{.Label}}</td><td class="r num">{{.Cur}}</td><td class="r num">{{.Prev}}</td></tr>{{end}}</tbody>
+    </table>
+  </div>
+</section>
 {{end}}
 
-{{define "realtime-data"}}
-<div class="tiles">
-  <div class="tile hero"><div class="tile-label">Visitors in the last 5 minutes</div><div class="tile-value">{{num .Active}}</div></div>
-  <div class="tile"><div class="tile-label">Page views and events in the last 30 minutes</div><div class="tile-value">{{num .Total}}</div></div>
-</div>
-<section class="card">
-  <div class="card-head"><h2>Page views and events per minute</h2></div>
-  <div class="minutes" role="img" aria-label="Page views and events per minute over the last 30 minutes. Busiest minute: {{num .Peak}}.">
-    {{range .Bars}}<div class="minute" tabindex="0" data-tip="{{.Label}} · {{num .Count}}"><span style="height: {{pctw .Height}}%"></span></div>{{end}}
-  </div>
-  <div class="minutes-axis"><span>{{.First}}</span><span>{{.Last}}</span></div>
-</section>
-<section class="card">
-  <div class="card-head"><h2>Latest activity</h2></div>
-  {{if .Recent}}<div class="scroll"><table class="plain">
-    <thead><tr><th scope="col">Time</th><th scope="col">What</th><th scope="col">Page</th><th scope="col">Country</th><th scope="col">Browser</th><th scope="col">Came from</th></tr></thead>
-    <tbody>{{range .Recent}}<tr><td class="time">{{.Time}}</td><td>{{.What}}</td><td>{{.Path}}</td><td{{if .Country}} data-country="{{.Country}}"{{end}}>{{.Country}}</td><td>{{.Browser}}</td><td>{{.Referrer}}</td></tr>{{end}}</tbody>
-  </table></div>
-  {{template "geocredit" .GeoCredit}}
-  {{else}}<p class="empty">Nothing in the last 30 minutes.</p>{{end}}
-</section>
+{{/* The parts of the realtime page. With OOB set, each replaces the part of the page that has the same id. */}}
+{{define "rt-tiles"}}<div class="tiles" id="rt-tiles"{{if .OOB}} hx-swap-oob="true"{{end}}>
+  <div class="tile yellow"><span class="t">Visitors</span><span class="v num">{{num .Active}}</span><span class="c">in the last 5 minutes</span></div>
+  <div class="tile yellow"><span class="t">Page views and events</span><span class="v num">{{num .Total}}</span><span class="c">in the last 30 minutes</span></div>
+</div>{{end}}
+
+{{define "rt-chart"}}<div class="rtchart" id="rt-chart"{{if .OOB}} hx-swap-oob="true"{{end}}>
+  <div class="bars" role="img" aria-label="Page views and events per minute over the last 30 minutes; at most {{num .Peak}} in a minute">{{template "strip" .Bars}}</div>
+  <div class="axis num"><span>{{.First}}</span><span>tallest bar: {{num .Peak}}</span><span>{{.Last}}, now</span></div>
+</div>{{end}}
+
+{{define "rt-table"}}<div class="tablewrap" id="rt-table" tabindex="0" role="region" aria-label="Page views and events per minute"{{if .OOB}} hx-swap-oob="true"{{end}}>
+  <table><thead><tr><th scope="col">Minute</th><th scope="col" class="r">Page views and events</th></tr></thead>
+  <tbody>{{range .Bars}}<tr><td class="num">{{.Label}}</td><td class="r num">{{num .Count}}</td></tr>{{end}}</tbody></table>
+</div>{{end}}
+
+{{define "rt-act"}}<div id="rt-act"{{if .OOB}} hx-swap-oob="true"{{end}}>
+{{if .Recent}}<ul class="act">
+  <li class="hd"><span>Time</span><span>What</span><span>Page</span><span>Country</span><span>Browser</span><span>Came from</span><span>Network</span></li>
+  {{range .Recent}}<li><span class="num">{{.Time}}</span><span>{{.What}}</span><span>{{.Path}}</span><span class="d">{{.Country}}</span><span class="d">{{.Browser}}</span><span class="d">{{.Referrer}}</span><span class="d">{{.Network}}</span></li>
+  {{end}}</ul>
+{{template "geocredit" .GeoCredit}}{{else}}<div class="nodata"><p class="empty">Nothing in the last 30 minutes.</p></div>{{end}}
+</div>{{end}}
+
+{{define "rt-clock"}}<span class="num" id="rt-clock"{{if .OOB}} hx-swap-oob="true"{{end}}>{{.At}}</span>{{end}}
+
+{{define "realtime-data"}}{{template "rt-tiles" .}}
+{{template "rt-chart" .}}
+{{template "rt-table" .}}
+{{template "rt-act" .}}
+{{template "rt-clock" .}}
 {{end}}
+
+{{/* A button that copies the text of the element with the given id. Hidden until the script that works it has loaded. */}}
+{{define "copy"}}<button type="button" class="btn ghost small" data-copy="{{.}}" hidden>Copy</button>{{end}}

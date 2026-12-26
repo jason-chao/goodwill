@@ -535,3 +535,7 @@ h3.gap{margin-top:22px}
   .log time{min-width:0;width:100%}
   .addrow .choice{padding-bottom:0}
 }
+/* A property's four figures: long ones break rather than push the page sideways, and the narrowest screens get two to a row. */
+.amount div{min-width:0}
+.amount b{overflow-wrap:anywhere}
+@media (max-width:359px){.amount{grid-template-columns:repeat(2,1fr)}}

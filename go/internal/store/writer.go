@@ -38,8 +38,12 @@ type Event struct {
 	Screen, Lang              string
 	Country, Region, City     string
 	Tag, DistinctID           string
-	LCP, INP, CLS, FCP, TTFB  *float64
-	Props                     map[string]any
+	// What a trusted sender said about the visitor's connection.
+	TZ, Network, HTTP        string
+	TLS, Colo                string
+	ASN                      int64
+	LCP, INP, CLS, FCP, TTFB *float64
+	Props                    map[string]any
 }
 
 // ErrQueueFull is returned when events arrive faster than they can be written.
@@ -167,6 +171,13 @@ func nz(s string) any {
 	return s
 }
 
+func ni(n int64) any {
+	if n == 0 {
+		return nil
+	}
+	return n
+}
+
 func nf(f *float64) any {
 	if f == nil {
 		return nil
@@ -179,8 +190,9 @@ const insertEvent = `insert into events (
 	host, path, title, ref_host, ref_path, channel,
 	utm_source, utm_medium, utm_campaign, utm_content, utm_term,
 	browser, os, device, screen, lang, country, region, city,
-	tag, distinct_id, lcp, inp, cls, fcp, ttfb, props
-) values (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?)`
+	tag, distinct_id, lcp, inp, cls, fcp, ttfb, props,
+	tz, asn, network, http, tls, colo
+) values (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?,?,?)`
 
 func (w *writer) insert(batch []*Event) error {
 	tx, err := w.s.w.Begin()
@@ -224,6 +236,7 @@ func (w *writer) insert(batch []*Event) error {
 			nz(e.UTMSource), nz(e.UTMMedium), nz(e.UTMCampaign), nz(e.UTMContent), nz(e.UTMTerm),
 			nz(e.Browser), nz(e.OS), nz(e.Device), nz(e.Screen), nz(e.Lang), nz(e.Country), nz(e.Region), nz(e.City),
 			nz(e.Tag), nz(e.DistinctID), nf(e.LCP), nf(e.INP), nf(e.CLS), nf(e.FCP), nf(e.TTFB), props,
+			nz(e.TZ), ni(e.ASN), nz(e.Network), nz(e.HTTP), nz(e.TLS), nz(e.Colo),
 		); err != nil {
 			return err
 		}

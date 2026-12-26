@@ -1,11 +1,18 @@
-{{template "top" .Base}}
-<form class="login card" method="post" action="/login">
-  <h1>Sign in</h1>
-  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
-  <label for="username">Username</label>
-  <input id="username" name="username" autocomplete="username" value="{{.Username}}" required autofocus>
-  <label for="password">Password</label>
-  <input id="password" name="password" type="password" autocomplete="current-password" required>
-  <button type="submit">Sign in</button>
-</form>
+{{template "top" .Base}}{{template "main" .Base}}
+<div class="signin">
+  <div class="block">
+    <div class="w">goodwill</div>
+    <div class="stripes" aria-hidden="true"><i></i><i></i><i></i></div>
+  </div>
+  <div class="form">
+    <h1>Sign in</h1>
+    {{if and .Why (not .Error)}}<p class="error plain" role="status">{{.Why}}</p>{{end}}
+    <form method="post" action="/login">
+      {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+      <label class="field"><span>Username</span><input id="username" type="text" name="username" autocomplete="username" value="{{.Username}}" required autofocus></label>
+      <label class="field"><span>Password</span><input id="password" type="password" name="password" autocomplete="current-password" required></label>
+      <button class="btn" type="submit">Sign in</button>
+    </form>
+  </div>
+</div>
 {{template "bottom" .Base}}

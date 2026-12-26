@@ -51,6 +51,11 @@ var dimensions = map[string]dimension{
 	"screen":       {col: "screen", cond: "e.kind in (1, 2)"},
 	"lang":         {col: "lang", cond: "e.kind in (1, 2)"},
 	"tag":          {col: "tag", cond: "e.kind in (1, 2) and e.tag is not null"},
+	"timezone":     {col: "tz", cond: "e.kind in (1, 2) and e.tz is not null"},
+	"network":      {col: "network", cond: "e.kind in (1, 2) and e.network is not null"},
+	"http":         {col: "http", cond: "e.kind in (1, 2) and e.http is not null"},
+	"tls":          {col: "tls", cond: "e.kind in (1, 2) and e.tls is not null"},
+	"colo":         {col: "colo", cond: "e.kind in (1, 2) and e.colo is not null"},
 }
 
 // ValidDimension reports whether name can be used in a filter or breakdown.
@@ -314,6 +319,7 @@ type Recent struct {
 	Country string
 	Browser string
 	RefHost string
+	Network string
 }
 
 // Realtime describes the last few minutes of activity.
@@ -346,7 +352,7 @@ func (s *Store) Realtime(siteID, now int64) (*Realtime, error) {
 	}
 	rows.Close()
 	rows, err = s.r.Query(`select ts, kind, coalesce(name, ''), coalesce(path, ''), coalesce(country, ''),
-			coalesce(browser, ''), coalesce(ref_host, '')
+			coalesce(browser, ''), coalesce(ref_host, ''), coalesce(network, '')
 		from events where site_id = ? and ts >= ? and kind in (1, 2) order by ts desc, id desc limit 25`, siteID, now-1800)
 	if err != nil {
 		return nil, err
@@ -354,7 +360,7 @@ func (s *Store) Realtime(siteID, now int64) (*Realtime, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var r Recent
-		if err := rows.Scan(&r.TS, &r.Kind, &r.Name, &r.Path, &r.Country, &r.Browser, &r.RefHost); err != nil {
+		if err := rows.Scan(&r.TS, &r.Kind, &r.Name, &r.Path, &r.Country, &r.Browser, &r.RefHost, &r.Network); err != nil {
 			return nil, err
 		}
 		rt.Recent = append(rt.Recent, r)
@@ -381,6 +387,13 @@ func (s *Store) DailyViews(siteID, since int64) (map[int]int64, error) {
 		out[day] = n
 	}
 	return out, rows.Err()
+}
+
+// HasEvents reports whether anything at all has been stored for the site.
+func (s *Store) HasEvents(siteID int64) (bool, error) {
+	var has bool
+	err := s.r.QueryRow(`select exists (select 1 from events where site_id = ?)`, siteID).Scan(&has)
+	return has, err
 }
 
 // CountEvents returns the total number of stored events, for diagnostics.

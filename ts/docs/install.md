@@ -178,12 +178,11 @@ It can only happen on an installation that has not had one yet, or whose databas
 |---|---|---|
 | Runs on | Your own server, as one binary | Cloudflare Workers, or your own server with Node.js |
 | Managing sites, keys and accounts | Command line | The Settings page, and each site's "Setup and settings" page |
-| Who may see what | Everyone who can sign in sees every site | Per site: viewers, managers, and administrators of the installation |
-| Dashboard design | The earlier one, with a chart drawn by script | A newer one, with a chart that needs no script; the Go edition will follow |
+| Who may see what | Per site, set from the command line: viewers, managers, and administrators of the installation | The same levels, set on the People page, with a log of every change |
 | Signing in | Username and password | Sign-in service, username and password, emergency secret |
 | Dashboard address | Its own listener | The same address as the public endpoints |
 | Location | Built-in country database | Cloudflare's own knowledge, a proxy's headers, or a database you supply; never a database on Cloudflare |
-| Network operator, timezone and connection details | Not kept | Kept with each event when the host or a trusted sender provides them |
+| Network operator, timezone and connection details | Kept with each event when a trusted sender provides them | Kept with each event when the host or a trusted sender provides them |
 | Location kept by a new site | Country | City |
 | Password storage | Argon2id | PBKDF2-SHA256 with 100,000 rounds, the most a Worker may do: choose long passwords |
 | Open visits | In memory | In the database, so that any copy of the program can continue them |

@@ -1,10 +1,25 @@
-{{template "top" .Base}}
-<div class="pagehead">
-  <h1>{{.Site.Name}}</h1>
-  {{template "sitenav" .Nav}}
+{{template "top" .Base}}{{template "sitehead" .Nav}}{{template "main" .Base}}
+<div class="livebar">
+  <span id="rt-every" data-text="Updates every 5 seconds">Updates every 5 seconds</span>
+  <span>Last updated {{template "rt-clock" .}}</span>
+  <button type="button" class="btn ghost small" id="rt-pause" aria-pressed="false" data-script hidden>Pause</button>
 </div>
-<p class="showing">Updates every 5 seconds.</p>
-<div id="realtime" hx-get="/sites/{{.Site.ID}}/realtime/data" hx-trigger="every 5s" hx-swap="innerHTML">
-{{template "realtime-data" .}}
+<div id="rt-poll" hx-get="/sites/{{.Site.ID}}/realtime/data" hx-trigger="every 5s" hx-swap="none"></div>
+<div class="rt">
+  {{template "rt-tiles" .}}
+  <section class="minute swap" aria-labelledby="min-title">
+    <div class="charthead">
+      <h2 id="min-title">Per minute</h2>
+      <div class="legend">
+        <span><i class="c-ink"></i>Page views and events</span>
+        <span><i class="hatch c-ink"></i>This minute so far</span>
+        <details class="astable"><summary><span class="closed">Show as a table</span><span class="opened">Show as a chart</span></summary></details>
+      </div>
+    </div>
+    {{template "rt-chart" .}}
+    {{template "rt-table" .}}
+  </section>
 </div>
+<h2 class="gap">Latest activity</h2>
+{{template "rt-act" .}}
 {{template "bottom" .Base}}

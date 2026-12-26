@@ -92,7 +92,7 @@ A server that sits behind a network or host which already tells it where each vi
 
 ### Passing on the visitor's network and connection
 
-The same server can pass on more of what its network or host knows about the visitor's connection. These six fields are also goodwill's own. **They are kept by the TypeScript edition; the Go edition ignores them until it follows.**
+The same server can pass on more of what its network or host knows about the visitor's connection. These six fields are also goodwill's own. Both editions keep them.
 
 | Field | What it is | Accepted | Example |
 |---|---|---|---|

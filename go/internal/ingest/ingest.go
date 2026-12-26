@@ -126,21 +126,29 @@ type envelope struct {
 }
 
 type payload struct {
-	Website   string          `json:"website"`
-	Hostname  string          `json:"hostname"`
-	Language  string          `json:"language"`
-	Referrer  string          `json:"referrer"`
-	Screen    string          `json:"screen"`
-	Title     string          `json:"title"`
-	URL       string          `json:"url"`
-	Name      string          `json:"name"`
-	Tag       string          `json:"tag"`
-	ID        string          `json:"id"`
-	Data      map[string]any  `json:"data"`
-	IP        string          `json:"ip"`
-	Country   string          `json:"country"`
-	Region    string          `json:"region"`
-	City      string          `json:"city"`
+	Website  string         `json:"website"`
+	Hostname string         `json:"hostname"`
+	Language string         `json:"language"`
+	Referrer string         `json:"referrer"`
+	Screen   string         `json:"screen"`
+	Title    string         `json:"title"`
+	URL      string         `json:"url"`
+	Name     string         `json:"name"`
+	Tag      string         `json:"tag"`
+	ID       string         `json:"id"`
+	Data     map[string]any `json:"data"`
+	IP       string         `json:"ip"`
+	Country  string         `json:"country"`
+	Region   string         `json:"region"`
+	City     string         `json:"city"`
+	// These six are read loosely, so that one of the wrong type is left
+	// out instead of making the whole request unreadable.
+	Timezone  any             `json:"timezone"`
+	ASN       any             `json:"asn"`
+	Network   any             `json:"network"`
+	Protocol  any             `json:"protocol"`
+	TLS       any             `json:"tls"`
+	Colo      any             `json:"colo"`
 	UserAgent string          `json:"userAgent"`
 	Timestamp json.RawMessage `json:"timestamp"`
 	LCP       *float64        `json:"lcp"`
@@ -300,10 +308,12 @@ func (h *Handler) process(rq *request, env *envelope, batch bool) result {
 	addr, userAgent, ts := rq.remote, rq.userAgent, now.Unix()
 	var supplied enrich.Location
 	var hasSupplied bool
+	var network enrich.Network
 	if trusted {
 		// A sender that sits behind a network which already knows where the
 		// visitor is can pass that on, instead of leaving it to a lookup here.
 		supplied, hasSupplied = enrich.SuppliedLocation(p.Country, p.Region, p.City)
+		network = enrich.SuppliedNetwork(p.Timezone, p.ASN, p.Network, p.Protocol, p.TLS, p.Colo)
 		if p.IP != "" {
 			a, err := netip.ParseAddr(strings.TrimSpace(p.IP))
 			if err != nil {
@@ -424,6 +434,11 @@ func (h *Handler) process(rq *request, env *envelope, batch bool) result {
 			ev.City = loc.City
 		}
 	}
+
+	// What the sender said about the connection is kept as it is: there is
+	// no setting for it, and this server works none of it out for itself.
+	ev.TZ, ev.ASN, ev.Network = network.TZ, network.ASN, network.Network
+	ev.HTTP, ev.TLS, ev.Colo = network.HTTP, network.TLS, network.Colo
 
 	id, err := h.ident.Identify(site, addr, userAgent, ts, now)
 	if errors.Is(err, identity.ErrBeforeSalt) {

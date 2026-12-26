@@ -50,7 +50,7 @@ export function createApp(host: Host) {
     else deleteCookie(c, THEME_COOKIE, { path: "/" });
     // Back to the page the choice was made on, if that page is one of ours.
     let back = "/";
-    try { const from = new URL(c.req.header("referer") ?? ""); if (from.origin === new URL(c.req.url).origin || from.origin === config.publicUrl) back = from.pathname + from.search; } catch { /* no page to go back to */ }
+    try { const from = new URL(c.req.header("referer") ?? ""); if ((from.origin === new URL(c.req.url).origin || from.origin === config.publicUrl) && !from.pathname.startsWith("//") && !from.pathname.includes("\\")) back = from.pathname + from.search; } catch { /* no page to go back to */ }
     return c.redirect(back, 303);
   });
 

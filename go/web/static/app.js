@@ -1,152 +1,129 @@
+// The dashboard's own script. Every page works without it: this adds the copy buttons, the chart's
+// readout, arrow keys along rows of tabs, and pausing the realtime view.
 (function () {
-  'use strict';
+  "use strict";
+  var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
 
-  function cssVar(name) {
-    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  // ---- Copy buttons. Hidden in the markup, since they can do nothing without this script. ----
+  function reveal(root) {
+    $$("[data-copy],[data-script]", root).forEach(function (b) { b.hidden = false; });
   }
-
-  // Country codes are stored; names come from the browser, in its language.
-  function nameCountries(root) {
-    if (!window.Intl || !Intl.DisplayNames) return;
-    var names;
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-copy]");
+    if (!b) return;
+    var from = document.getElementById(b.getAttribute("data-copy"));
+    if (!from) return;
+    var done = function (word) {
+      var was = b.getAttribute("data-was") || b.textContent;
+      b.setAttribute("data-was", was);
+      b.textContent = word;
+      setTimeout(function () { b.textContent = was; }, 1500);
+    };
     try {
-      names = new Intl.DisplayNames([navigator.language || 'en'], { type: 'region' });
-    } catch (e) {
-      return;
+      navigator.clipboard.writeText(from.textContent).then(function () { done("Copied"); }, function () { done("Not copied"); });
+    } catch (_) { done("Not copied"); }
+  });
+
+  // ---- The chart: say what the bar under the pointer, or reached with the arrow keys, stands for. ----
+  function chart(box) {
+    var slots = $$(".slot", box), out = document.getElementById("readout");
+    if (!out || slots.length === 0) return;
+    var hint = out.textContent, active = -1;
+    function show(i) {
+      if (active >= 0 && slots[active]) slots[active].classList.remove("on");
+      active = i;
+      out.textContent = "";
+      out.classList.toggle("on", i >= 0);
+      if (i < 0) { out.textContent = hint; return; }
+      var s = slots[i], b = document.createElement("b");
+      s.classList.add("on");
+      b.textContent = s.getAttribute("data-label");
+      out.appendChild(b);
+      var rest = [s.getAttribute("data-now"), s.getAttribute("data-prev")].filter(Boolean).join(" · ");
+      out.appendChild(document.createTextNode(" · " + rest));
     }
-    root.querySelectorAll('[data-country]').forEach(function (el) {
-      try {
-        var name = names.of(el.dataset.country);
-        if (name) el.textContent = name;
-      } catch (e) { /* unknown code: leave it as it is */ }
+    slots.forEach(function (s, i) {
+      s.addEventListener("mouseenter", function () { show(i); });
+      s.addEventListener("click", function () { show(i); });
+    });
+    box.addEventListener("mouseleave", function () { if (document.activeElement !== box) show(-1); });
+    box.addEventListener("blur", function () { show(-1); });
+    box.addEventListener("keydown", function (e) {
+      var to = active;
+      if (e.key === "ArrowRight") to = active < 0 ? 0 : Math.min(slots.length - 1, active + 1);
+      else if (e.key === "ArrowLeft") to = active < 0 ? slots.length - 1 : Math.max(0, active - 1);
+      else if (e.key === "Home") to = 0;
+      else if (e.key === "End") to = slots.length - 1;
+      else if (e.key === "Escape") to = -1;
+      else return;
+      e.preventDefault();
+      show(to);
     });
   }
 
-  function initChart() {
-    var el = document.getElementById('chart');
-    var src = document.getElementById('chart-data');
-    if (!el || !src || !window.uPlot) return;
-
-    var d = JSON.parse(src.textContent);
-    var zone = d.timezone;
-    var dateOpts = d.hourly
-      ? { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }
-      : { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' };
-    var dateFmt, numFmt = new Intl.NumberFormat();
-    try {
-      dateFmt = new Intl.DateTimeFormat(undefined, Object.assign({ timeZone: zone }, dateOpts));
-    } catch (e) {
-      zone = 'UTC';
-      dateFmt = new Intl.DateTimeFormat(undefined, Object.assign({ timeZone: zone }, dateOpts));
-    }
-
-    var tickFmt = new Intl.DateTimeFormat(undefined, Object.assign({ timeZone: zone },
-      d.hourly ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short' }));
-
-    var names = ['Visitors', 'Page views'];
-    var keys = ['k1', 'k2'];
-    var tip = document.createElement('div');
-    tip.className = 'tip';
-    tip.hidden = true;
-
-    // One readout for every series at the hovered position. Values lead.
-    function showTip(u) {
-      var i = u.cursor.idx;
-      if (i == null || u.cursor.left < 0) {
-        tip.hidden = true;
-        return;
-      }
-      tip.textContent = '';
-      var date = document.createElement('div');
-      date.className = 'tip-date';
-      date.textContent = dateFmt.format(new Date(d.x[i] * 1000));
-      tip.appendChild(date);
-      [d.visitors, d.views].forEach(function (vals, s) {
-        var row = document.createElement('div');
-        row.className = 'tip-row';
-        var key = document.createElement('i');
-        key.className = 'key ' + keys[s];
-        var value = document.createElement('strong');
-        value.textContent = numFmt.format(vals[i]);
-        var label = document.createElement('span');
-        label.textContent = names[s];
-        row.appendChild(key);
-        row.appendChild(value);
-        row.appendChild(label);
-        tip.appendChild(row);
-      });
-      tip.hidden = false;
-      var x = u.over.offsetLeft + u.cursor.left;
-      var left = x + 14;
-      if (left + tip.offsetWidth > el.clientWidth) left = x - tip.offsetWidth - 14;
-      tip.style.left = Math.max(0, left) + 'px';
-      tip.style.top = (u.over.offsetTop + 8) + 'px';
-    }
-
-    var incrs = [];
-    for (var p = 1; p <= 1e9; p *= 10) incrs.push(p, 2 * p, 5 * p);
-
-    var plot;
-    function build() {
-      if (plot) plot.destroy();
-      var muted = cssVar('--muted'), grid = cssVar('--grid'), surface = cssVar('--surface');
-      var colors = [cssVar('--series-1'), cssVar('--series-2')];
-      var font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
-      plot = new uPlot({
-        width: el.clientWidth,
-        height: 280,
-        tzDate: function (ts) { return uPlot.tzDate(new Date(ts * 1000), zone); },
-        legend: { show: false },
-        cursor: {
-          y: false,
-          points: {
-            size: 10,
-            width: 2,
-            stroke: function () { return surface; },
-            fill: function (u, s) { return colors[s - 1]; }
-          }
-        },
-        scales: {
-          y: { range: function (u, min, max) { return [0, Math.max(max, 4) * 1.08]; } }
-        },
-        axes: [
-          {
-            stroke: muted, font: font, grid: { show: false }, ticks: { show: false },
-            values: function (u, splits) { return splits.map(function (ts) { return tickFmt.format(new Date(ts * 1000)); }); }
-          },
-          {
-            stroke: muted, font: font, size: 56, incrs: incrs,
-            grid: { stroke: grid, width: 1 }, ticks: { show: false },
-            values: function (u, vals) { return vals.map(function (v) { return numFmt.format(v); }); }
-          }
-        ],
-        series: [
-          {},
-          { label: names[0], stroke: colors[0], width: 2, points: { show: false } },
-          { label: names[1], stroke: colors[1], width: 2, points: { show: false } }
-        ],
-        hooks: { setCursor: [showTip] }
-      }, [d.x, d.visitors, d.views], el);
-      el.appendChild(tip);
-    }
-    build();
-
-    if (window.ResizeObserver) {
-      new ResizeObserver(function () {
-        if (plot && el.clientWidth > 0 && el.clientWidth !== plot.width) {
-          plot.setSize({ width: el.clientWidth, height: 280 });
-        }
-      }).observe(el);
-    }
-    if (window.matchMedia) {
-      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', build);
-    }
-    el.addEventListener('mouseleave', function () { tip.hidden = true; });
-  }
-
-  document.addEventListener('DOMContentLoaded', function () {
-    nameCountries(document);
-    initChart();
-    document.body.addEventListener('htmx:afterSwap', function (e) { nameCountries(e.target); });
+  // ---- Arrow keys move along a row of words; on a row of tabs they also choose the tab. ----
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    var p = e.target.parentNode;
+    if (!p || !p.matches || !p.matches(".pivot,.rail")) return;
+    var items = $$("a,button", p).filter(function (x) { return x.parentNode === p; }), i = items.indexOf(e.target);
+    if (i < 0) return;
+    var n = items[(i + (e.key === "ArrowRight" ? 1 : -1) + items.length) % items.length];
+    e.preventDefault();
+    n.focus();
+    if (n.scrollIntoView) n.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (n.getAttribute("role") === "tab") n.click();
   });
+
+  // A panel that has just been replaced: keep the keyboard where it was, and show which event's
+  // properties are open.
+  var tabbing = null;
+  document.addEventListener("htmx:beforeRequest", function (e) {
+    var el = e.detail && e.detail.elt;
+    tabbing = el && el.getAttribute && el.getAttribute("role") === "tab" && document.activeElement === el ? el.closest(".panel") : null;
+    if (el && el.classList && el.classList.contains("props")) {
+      $$(".props[aria-current]").forEach(function (x) { x.removeAttribute("aria-current"); });
+      el.setAttribute("aria-current", "true");
+    }
+    if (el && el.id === "rt-poll" && paused) e.preventDefault();
+  });
+  document.addEventListener("htmx:afterSwap", function (e) {
+    var target = e.detail && e.detail.target;
+    if (target) reveal(target);
+    if (tabbing && target === tabbing) {
+      var sel = target.querySelector('[role=tab][aria-selected="true"]');
+      if (sel) sel.focus();
+    }
+    tabbing = null;
+  });
+
+  // ---- Realtime: stop and start the refreshing. ----
+  var paused = false;
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("#rt-pause");
+    if (!b) return;
+    paused = !paused;
+    b.textContent = paused ? "Resume" : "Pause";
+    b.setAttribute("aria-pressed", String(paused));
+    var every = document.getElementById("rt-every");
+    if (every) every.textContent = paused ? "Paused" : every.getAttribute("data-text");
+  });
+
+  // ---- Setup and settings: mark the section the rail was last used to reach. ----
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest(".rail a");
+    if (!a) return;
+    $$(".rail a").forEach(function (x) { x.classList.toggle("cur", x === a); });
+  });
+
+  function start() {
+    reveal(document);
+    $$(".chart").forEach(chart);
+    // Bring the current site into view when the row of sites is wider than the screen.
+    var cur = document.querySelector(".pivot.sites [aria-current]");
+    if (cur) cur.parentNode.scrollLeft = Math.max(0, cur.offsetLeft - cur.parentNode.offsetLeft - 4);
+    var hash = location.hash && document.querySelector('.rail a[href="' + location.hash.replace(/"/g, "") + '"]');
+    if (hash) $$(".rail a").forEach(function (x) { x.classList.toggle("cur", x === hash); });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();

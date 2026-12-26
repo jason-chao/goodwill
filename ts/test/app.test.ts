@@ -376,6 +376,8 @@ describe("settings", () => {
     const dark = await post("dark");
     expect(dark.status).toBe(303);
     expect(dark.headers.get("location")).toBe("/signin?why=out");
+    // An address on this site that would read as another site once it is a redirect is not followed.
+    expect((await post("dark", "", `${SITE}//elsewhere.example/`)).headers.get("location")).toBe("/");
     expect(dark.headers.getSetCookie().join()).toMatch(/gw_theme=dark; .*HttpOnly.*SameSite=Lax/i);
     const chosen = await page("gw_theme=dark");
     expect(chosen).toContain('<html lang="en" data-theme="dark">');

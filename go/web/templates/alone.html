@@ -1,0 +1,5 @@
+{{template "top" .Base}}{{template "sitehead" .Nav}}{{template "main" .Base}}
+<div class="periodrow"><span></span><span class="range num">{{.Range}}</span></div>
+<section class="panel solo" id="{{.ID}}" aria-label="{{.Label}}">{{.Inside}}</section>
+<p class="back"><a href="{{.Back}}">Back to the overview</a></p>
+{{template "bottom" .Base}}

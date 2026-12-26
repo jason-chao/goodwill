@@ -45,6 +45,12 @@ Usage:
   goodwill site set ID [options]      change a site's settings
   goodwill site key ID                issue a new ingest key for a site
   goodwill user add USERNAME          create a dashboard user or reset its password
+  goodwill user list                  list users and the sites each may see
+  goodwill user admin USERNAME on|off make a user an administrator, who sees every site
+  goodwill user grant USERNAME SITE viewer|manager
+                                      let a user see one site
+  goodwill user revoke USERNAME SITE  take a site away from a user
+  goodwill user remove USERNAME       delete a user
   goodwill backup FILE                write a consistent copy of the database
   goodwill health                     check that a running server answers
   goodwill version                    print the version
@@ -184,17 +190,38 @@ func cmdHealth(args []string) error {
 	return nil
 }
 
+const userUsage = "usage: goodwill user add|list|admin|grant|revoke|remove [options]"
+
 func cmdUser(args []string) error {
-	if len(args) == 0 || args[0] != "add" {
-		return errors.New("usage: goodwill user add [-config FILE] [-password-stdin] USERNAME")
+	if len(args) == 0 {
+		return errors.New(userUsage)
 	}
+	switch args[0] {
+	case "add":
+		return userAdd(args[1:])
+	case "list":
+		return userList(args[1:])
+	case "admin":
+		return userAdmin(args[1:])
+	case "grant":
+		return userGrant(args[1:])
+	case "revoke":
+		return userRevoke(args[1:])
+	case "remove":
+		return userRemove(args[1:])
+	}
+	return fmt.Errorf("unknown user command %q: want add, list, admin, grant, revoke or remove", args[0])
+}
+
+func userAdd(args []string) error {
+	const usage = "usage: goodwill user add [-config FILE] [-password-stdin] USERNAME"
 	fs, path := newFlags("user add")
 	fromStdin := fs.Bool("password-stdin", false, "read the password from standard input instead of prompting")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: goodwill user add [-config FILE] [-password-stdin] USERNAME")
+		return errors.New(usage)
 	}
 	username := strings.TrimSpace(fs.Arg(0))
 	if username == "" {
@@ -216,10 +243,157 @@ func cmdUser(args []string) error {
 		return err
 	}
 	defer st.Close()
-	if err := st.UpsertUser(username, hash); err != nil {
+	madeAdmin, err := st.UpsertUser(username, hash)
+	if err != nil {
 		return err
 	}
 	fmt.Printf("user %q saved\n", username)
+	if madeAdmin {
+		fmt.Println("there was no administrator, so this user is one now and sees every site")
+		return nil
+	}
+	u, err := st.UserByName(username)
+	if err != nil || u == nil || u.Admin {
+		return err
+	}
+	fmt.Printf("this user sees only the sites given to it: goodwill user grant %s SITE viewer|manager\n", username)
+	return nil
+}
+
+// userCommand parses the arguments of a command that changes one user and
+// opens the database. want is how many arguments follow the options.
+func userCommand(name, usage string, want int, args []string) (*store.Store, []string, error) {
+	fs, path := newFlags(name)
+	if err := fs.Parse(args); err != nil {
+		return nil, nil, err
+	}
+	if fs.NArg() != want {
+		return nil, nil, errors.New(usage)
+	}
+	_, st, err := open(*path)
+	return st, fs.Args(), err
+}
+
+func siteArg(v string) (int64, error) {
+	id, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("site %q: want the number shown by: goodwill site list", v)
+	}
+	return id, nil
+}
+
+func userList(args []string) error {
+	st, _, err := userCommand("user list", "usage: goodwill user list [-config FILE]", 0, args)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	users, err := st.Users()
+	if err != nil {
+		return err
+	}
+	if len(users) == 0 {
+		fmt.Println("no users yet; add one with: goodwill user add USERNAME")
+		return nil
+	}
+	sites, err := st.Sites()
+	if err != nil {
+		return err
+	}
+	names := map[int64]string{}
+	for _, site := range sites {
+		names[site.ID] = site.Name
+	}
+	for _, u := range users {
+		switch {
+		case u.Admin:
+			fmt.Printf("%s\tadministrator\tevery site\n", u.Username)
+		case len(u.Grants) == 0:
+			fmt.Printf("%s\tuser\tno sites\n", u.Username)
+		default:
+			parts := make([]string, 0, len(u.Grants))
+			for _, g := range u.Grants {
+				parts = append(parts, fmt.Sprintf("%d %s (%s)", g.SiteID, names[g.SiteID], g.Level))
+			}
+			fmt.Printf("%s\tuser\t%s\n", u.Username, strings.Join(parts, ", "))
+		}
+	}
+	return nil
+}
+
+func userAdmin(args []string) error {
+	st, rest, err := userCommand("user admin", "usage: goodwill user admin [-config FILE] USERNAME on|off", 2, args)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	on, err := onOff(rest[1])
+	if err != nil {
+		return err
+	}
+	if err := st.SetAdmin(rest[0], on); err != nil {
+		return fmt.Errorf("user %q: %w", rest[0], err)
+	}
+	if on {
+		fmt.Printf("user %q is an administrator and sees every site\n", rest[0])
+	} else {
+		fmt.Printf("user %q is no longer an administrator and sees only the sites given to it\n", rest[0])
+	}
+	return nil
+}
+
+func userGrant(args []string) error {
+	st, rest, err := userCommand("user grant", "usage: goodwill user grant [-config FILE] USERNAME SITE viewer|manager", 3, args)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	id, err := siteArg(rest[1])
+	if err != nil {
+		return err
+	}
+	if err := st.GrantSite(rest[0], id, rest[2]); err != nil {
+		return fmt.Errorf("user %q: %w", rest[0], err)
+	}
+	fmt.Printf("user %q is a %s of site %d\n", rest[0], rest[2], id)
+	if u, err := st.UserByName(rest[0]); err == nil && u != nil && u.Admin {
+		fmt.Println("this user is an administrator and sees every site anyway")
+	}
+	return nil
+}
+
+func userRevoke(args []string) error {
+	st, rest, err := userCommand("user revoke", "usage: goodwill user revoke [-config FILE] USERNAME SITE", 2, args)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	id, err := siteArg(rest[1])
+	if err != nil {
+		return err
+	}
+	had, err := st.RevokeSite(rest[0], id)
+	if err != nil {
+		return fmt.Errorf("user %q: %w", rest[0], err)
+	}
+	if !had {
+		fmt.Printf("user %q had not been given site %d; nothing changed\n", rest[0], id)
+		return nil
+	}
+	fmt.Printf("user %q no longer has site %d\n", rest[0], id)
+	return nil
+}
+
+func userRemove(args []string) error {
+	st, rest, err := userCommand("user remove", "usage: goodwill user remove [-config FILE] USERNAME", 1, args)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := st.RemoveUser(rest[0]); err != nil {
+		return fmt.Errorf("user %q: %w", rest[0], err)
+	}
+	fmt.Printf("user %q removed and signed out everywhere\n", rest[0])
 	return nil
 }
 

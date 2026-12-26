@@ -282,8 +282,8 @@ func TestBackupAndReopen(t *testing.T) {
 	if got.Views != 6 {
 		t.Errorf("backup has %d views, want 6", got.Views)
 	}
-	if v, _ := copyDB.SchemaVersion(); v != 1 {
-		t.Errorf("schema version %d, want 1", v)
+	if v, _ := copyDB.SchemaVersion(); v != 3 {
+		t.Errorf("schema version %d, want 3", v)
 	}
 }
 

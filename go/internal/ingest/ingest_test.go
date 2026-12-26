@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -665,5 +666,87 @@ func TestNoRawIdentifiersOnDisk(t *testing.T) {
 				t.Errorf("%s contains %q", filepath.Base(f), n)
 			}
 		}
+	}
+}
+
+// network reads what was stored about the connection of every event.
+func (e *env) network() [][6]string {
+	e.t.Helper()
+	e.st.Flush()
+	db, err := sql.Open("sqlite", "file:"+e.dbPath)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query(`select coalesce(tz, ''), coalesce(cast(asn as text), ''), coalesce(network, ''),
+		coalesce(http, ''), coalesce(tls, ''), coalesce(colo, '') from events order by id`)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out [][6]string
+	for rows.Next() {
+		var r [6]string
+		if err := rows.Scan(&r[0], &r[1], &r[2], &r[3], &r[4], &r[5]); err != nil {
+			e.t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func TestSuppliedNetworkNeedsTrust(t *testing.T) {
+	// There is no setting for these: they are kept even where location is off.
+	e := newEnv(t, func(s *store.Site) { s.Settings.Collect.Location = "none" })
+	key, err := e.st.NewIngestKey(e.site.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := map[string]any{"hostname": "example.com", "url": "/", "timezone": "Europe/London", "asn": 64496,
+		"network": "Example Broadband Ltd", "protocol": "HTTP/3", "tls": "TLSv1.3", "colo": "lhr"}
+
+	wantStatus(t, e.send("event", said), http.StatusOK)
+	wantStatus(t, e.send("event", said, header("Authorization", "Bearer "+key)), http.StatusOK)
+	// A trusted sender that says nothing leaves nothing: this server works none of it out.
+	wantStatus(t, e.send("event", map[string]any{"hostname": "example.com", "url": "/"}, header("Authorization", "Bearer "+key)), http.StatusOK)
+	got := e.network()
+	if len(got) != 3 {
+		t.Fatalf("stored %d events, want 3", len(got))
+	}
+	if got[0] != ([6]string{}) {
+		t.Errorf("untrusted sender: %v was taken from the payload", got[0])
+	}
+	if want := [6]string{"Europe/London", "64496", "Example Broadband Ltd", "HTTP/3", "TLSv1.3", "LHR"}; got[1] != want {
+		t.Errorf("trusted sender: stored %v, want %v", got[1], want)
+	}
+	if got[2] != ([6]string{}) {
+		t.Errorf("nothing supplied: stored %v", got[2])
+	}
+}
+
+// A value of the wrong type or shape is left out on its own. It must not
+// cost the event, or the values beside it.
+func TestSuppliedNetworkNeverRefusesAnEvent(t *testing.T) {
+	e := newEnv(t, nil)
+	key, _ := e.st.NewIngestKey(e.site.ID)
+	odd := map[string]any{"hostname": "example.com", "url": "/", "timezone": 60, "asn": "AS64496",
+		"network": []string{"Example"}, "protocol": true, "tls": map[string]any{"v": 1.3}, "colo": "LHR"}
+	wantStatus(t, e.send("event", odd, header("Authorization", "Bearer "+key)), http.StatusOK)
+	// The same from a browser, which is not believed, is still an ordinary page view.
+	wantStatus(t, e.send("event", odd), http.StatusOK)
+
+	var res struct{ Size, Processed, Errors int }
+	batch := []map[string]any{{"type": "event", "payload": map[string]any{"website": e.site.PublicID, "hostname": "example.com",
+		"url": "/b", "asn": 4294967296.5, "network": "=cmd()", "tls": "TLSv1.2"}}}
+	w := e.post("/api/batch", batch, header("Authorization", "Bearer "+key))
+	wantStatus(t, w, http.StatusOK)
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.Processed != 1 || res.Errors != 0 {
+		t.Fatalf("batch: %+v, err %v", res, err)
+	}
+
+	got := e.network()
+	want := [][6]string{{"", "", "", "", "", "LHR"}, {}, {"", "", "", "", "TLSv1.2", ""}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("stored %v, want %v", got, want)
 	}
 }

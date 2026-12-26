@@ -117,19 +117,129 @@ func parseFilters(q url.Values) []store.Filter {
 	return out
 }
 
-// queryString renders the period and filters, optionally adding, replacing
-// or (with an empty value) removing the filter on one dimension.
-func queryString(p period, filters []store.Filter, dim, value string) string {
-	v := p.values()
-	for _, f := range filters {
-		if f.Dim != dim {
-			v.Add("f", f.Dim+":"+f.Value)
+// Measures are the headline numbers the chart can be drawn for.
+var measureKeys = []string{"visitors", "visits", "views", "bounce", "duration"}
+
+func parseMeasure(q url.Values) string {
+	for _, m := range measureKeys {
+		if m == q.Get("measure") {
+			return m
 		}
 	}
-	if dim != "" && value != "" {
-		v.Add("f", dim+":"+value)
+	return "visitors"
+}
+
+// view is everything in the address of an overview page: the period, the
+// filters, what the chart shows, and the event whose properties are open.
+type view struct {
+	P       period
+	Filters []store.Filter
+	Measure string
+	Event   string
+}
+
+func parseView(q url.Values, loc *time.Location, now time.Time) view {
+	event := q.Get("event")
+	if len(event) > 200 {
+		event = event[:200]
 	}
-	return v.Encode()
+	return view{P: parsePeriod(q, loc, now), Filters: parseFilters(q), Measure: parseMeasure(q), Event: event}
+}
+
+// change is one thing to alter in a view's query string: a filter added,
+// replaced or (with an empty Value) removed, another measure, or another
+// event.
+type change struct {
+	Dim, Value string
+	Measure    string
+	Event      *string
+	NoFilters  bool
+}
+
+// query renders the view as a query string. What is at its default is left
+// out.
+func (v view) query(c change) string {
+	q := v.P.values()
+	if !c.NoFilters {
+		for _, f := range v.Filters {
+			if f.Dim != c.Dim {
+				q.Add("f", f.Dim+":"+f.Value)
+			}
+		}
+		if c.Dim != "" && c.Value != "" {
+			q.Add("f", c.Dim+":"+c.Value)
+		}
+	}
+	measure, event := v.Measure, v.Event
+	if c.Measure != "" {
+		measure = c.Measure
+	}
+	if c.Event != nil {
+		event = *c.Event
+	}
+	if measure != "visitors" {
+		q.Set("measure", measure)
+	}
+	if event != "" {
+		q.Set("event", event)
+	}
+	return q.Encode()
+}
+
+// running reports whether the period has begun and not yet ended.
+func (p period) running(now time.Time) bool {
+	return !now.Before(p.Start) && now.Before(p.End)
+}
+
+// bucket is what one bar of the chart covers: an hour for a day or two, a
+// month for more than a quarter, otherwise a day.
+func (p period) bucket() string {
+	switch {
+	case p.Hourly:
+		return "hour"
+	case p.days() > 92:
+		return "month"
+	}
+	return "day"
+}
+
+// lastDay is the last day of the period.
+func (p period) lastDay() time.Time { return p.End.AddDate(0, 0, -1) }
+
+// rangeText gives the dates a period covers, in words: "27 Nov to 26 Dec
+// 2026", "Fri 25 Dec 2026", or for a day still running "Sat 26 Dec 2026, up
+// to 10:31".
+func rangeText(p period, now time.Time) string {
+	first, last := p.Start, p.lastDay()
+	if p.days() == 1 {
+		s := first.Format("Mon 2 Jan 2006")
+		if p.running(now) {
+			s += ", up to " + now.In(first.Location()).Format("15:04")
+		}
+		return s
+	}
+	switch {
+	case first.Year() != last.Year():
+		return first.Format("2 Jan 2006") + " to " + last.Format("2 Jan 2006")
+	case first.Month() == last.Month():
+		return first.Format("2") + " to " + last.Format("2 Jan 2006")
+	}
+	return first.Format("2 Jan") + " to " + last.Format("2 Jan 2006")
+}
+
+// cutOfPrevious is where the previous period is cut to match a period still
+// running: as far into its last day as now is into today.
+func cutOfPrevious(p period, now time.Time) time.Time {
+	loc := p.Start.Location()
+	now = now.In(loc)
+	y, m, d := now.Date()
+	since := now.Sub(time.Date(y, m, d, 0, 0, 0, 0, loc))
+	cut := p.Start.AddDate(0, 0, -1).Add(since)
+	// Never past the end of that day, which a clock change could otherwise allow.
+	if cut.After(p.Start) {
+		return p.Start
+	}
+	return cut
 }
 
 // saltNote explains how unique visitors add up when the period is longer

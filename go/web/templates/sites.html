@@ -1,20 +1,12 @@
-{{template "top" .Base}}
-<div class="pagehead"><h1>Sites</h1></div>
-{{if .Cards}}
-<div class="sites">
-  {{range .Cards}}<a class="card site" href="/sites/{{.Site.ID}}">
-    <div class="site-name">{{.Site.Name}}</div>
-    <div class="site-nums">
-      <div><span class="tile-label">Visitors today</span><span class="site-value">{{num .Visitors}}</span></div>
-      <div><span class="tile-label">Page views today</span><span class="site-value">{{num .Views}}</span></div>
-    </div>
-    <div class="site-trend">{{.Spark}}<span class="muted">{{num .Total}} page views in {{$.SparkDays}} days</span></div>
-  </a>{{end}}
-</div>
-{{else}}
-<div class="card">
-  <p class="empty">No sites yet. Add one from the command line:</p>
-  <pre><code>goodwill site add --name "My site" --domains example.com</code></pre>
-</div>
-{{end}}
+{{template "top" .Base}}{{template "main" .Base}}
+{{if or .Cards .CanAdd}}<h1 class="huge">Sites</h1>
+{{if .Cards}}<ul class="sitelist">
+  {{range .Cards}}<li><a class="name" href="/sites/{{.Site.ID}}"><span>{{.Site.Name}}</span><small>{{if .Site.Domains}}{{join .Site.Domains ", "}}{{else}}Any domain{{end}}</small></a>
+    <div class="tile blue"><span class="t">Visitors today</span><span class="v num">{{num .Visitors}}</span></div>
+    <div class="tile red"><span class="t">Page views today</span><span class="v num">{{num .Views}}</span></div>
+    <div class="spark"><div class="bars" role="img" aria-label="Page views per day, last {{$.SparkDays}} days">{{template "strip" .Days}}</div>
+      <div class="cap"><span>Page views, {{.Since}} to today</span><span><b class="num">{{num .Total}}</b> in {{$.SparkDays}} days</span></div></div></li>
+  {{end}}</ul>{{else}}<div class="nodata"><p class="empty">No sites yet. Add one from the command line:</p>
+  <pre class="code mono">goodwill site add --name "My site" --domains example.com</pre></div>{{end}}
+{{else}}<div class="none"><h1 class="huge">No sites yet</h1><p>Ask an administrator for access.</p></div>{{end}}
 {{template "bottom" .Base}}

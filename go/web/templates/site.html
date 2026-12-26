@@ -1,61 +1,49 @@
-{{template "top" .Base}}
-<div class="pagehead">
-  <h1>{{.Site.Name}}</h1>
-  {{template "sitenav" .Nav}}
+{{template "top" .Base}}{{template "sitehead" .Nav}}{{template "main" .Base}}
+{{with .Waiting}}<div class="waiting">
+  <div>
+    <h2>Waiting for the first visit</h2>
+    <p>{{$.Site.Name}} was added on {{.Added}} and nothing has been recorded yet. {{if .CanSetup}}Add the tracking code to every page of {{if $.Site.Domains}}{{join $.Site.Domains ", "}}{{else}}the site{{end}}; the{{else}}The{{end}} first visit appears here within a few seconds.</p>
+    <p class="status" role="status"><i></i><span>No events have arrived yet. Last checked at {{.Clock}}.</span></p>
+    <p class="acts"><a class="btn" href="/sites/{{$.Site.ID}}">Check again</a>{{if .CanSetup}}<a href="/sites/{{$.Site.ID}}/setup">Open setup</a>{{end}}</p>
+  </div>
+  {{if .CanSetup}}<div>
+    <h3>Tracking code</h3>
+    <pre class="code mono" id="snippet">{{.Snippet}}</pre>
+    <p class="copyline">{{template "copy" "snippet"}}</p>
+  </div>{{end}}
 </div>
+{{else}}<div class="periodrow">
+  <nav class="pivot period" aria-label="Period">
+    {{range .Periods}}<a href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}</a>
+    {{end}}</nav>
+  <span class="range num">{{.Range}}</span>
+</div>
+{{if eq .View.P.Key "custom"}}<form class="custom" method="get" action="/sites/{{.Site.ID}}">
+  <input type="hidden" name="period" value="custom">
+  {{range .View.Filters}}<input type="hidden" name="f" value="{{.Dim}}:{{.Value}}">{{end}}
+  {{if ne .View.Measure "visitors"}}<input type="hidden" name="measure" value="{{.View.Measure}}">{{end}}
+  {{if .View.Event}}<input type="hidden" name="event" value="{{.View.Event}}">{{end}}
+  <label>From <input type="date" name="from" value="{{.From}}" required></label>
+  <label>To <input type="date" name="to" value="{{.To}}" required></label>
+  <button class="btn" type="submit">Apply</button>
+</form>{{end}}
 
 <div class="filters">
-  <div class="pills" role="group" aria-label="Date range">
-    {{range .Periods}}<a class="pill" href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
-  </div>
-  <form class="range" method="get" action="/sites/{{.Site.ID}}">
-    <input type="hidden" name="period" value="custom">
-    {{range .Chips}}<input type="hidden" name="f" value="{{.Dim}}:{{.Value}}">{{end}}
-    <label>From <input type="date" name="from" value="{{.From}}" required></label>
-    <label>to <input type="date" name="to" value="{{.To}}" required></label>
-    <button type="submit" class="plain">Apply</button>
-  </form>
-  {{if .Chips}}<div class="chips" aria-label="Active filters">
-    {{range .Chips}}<a class="chip" href="{{.RemoveURL}}" title="Remove this filter">{{.Label}}: {{.Value}} <span aria-hidden="true">×</span></a>{{end}}
-  </div>{{end}}
+  {{if .Chips}}<span class="hint">Showing only</span>
+  {{range .Chips}}<span class="chip"><span>{{.Label}}</span><a href="{{.RemoveURL}}" aria-label="Remove {{.Name}} filter">×</a></span>
+  {{end}}<a class="linkbtn" href="{{.ClearURL}}">Clear all</a>{{else}}<span class="hint">No filters. Choose any row below to filter the whole page by it.</span>{{end}}
 </div>
 
-<p class="showing">{{.Period.Label}}{{if .SaltNote}} · {{.SaltNote}}{{end}}</p>
-
-<div class="tiles">
-  {{range .Tiles}}<div class="tile">
-    <div class="tile-label">{{.Label}}</div>
-    <div class="tile-value">{{.Value}}</div>
-    {{if .Delta}}<div class="delta {{if eq .Dir "flat"}}flat{{else if .Good}}good{{else}}bad{{end}}">
-      <span aria-hidden="true">{{if eq .Dir "up"}}▲{{else if eq .Dir "down"}}▼{{else}}●{{end}}</span>
-      {{if eq .Dir "up"}}Up {{else if eq .Dir "down"}}Down {{end}}{{.Delta}}
-    </div>{{else}}<div class="delta flat">No earlier data</div>{{end}}
-  </div>{{end}}
+<div class="tiles" role="group" aria-label="Headline numbers. Choose one to chart it.">
+  {{range .Tiles}}<a class="tile {{.Colour}}" href="{{.URL}}"{{if .Chosen}} aria-current="true"{{end}}><span class="t">{{.Label}}<span class="sr">{{if .Chosen}}, charted below{{end}}</span></span><span class="v num">{{.Value}}</span><span class="c">{{if .Change}}<span>{{if eq .Dir "up"}}<span aria-hidden="true">▲</span> {{else if eq .Dir "down"}}<span aria-hidden="true">▼</span> {{end}}{{.Change}}</span>{{if .Verdict}}<span class="verdict{{if eq .Verdict "worse"}} worse{{end}}">{{.Verdict}}</span>{{end}}{{else}}no earlier figures{{end}}</span></a>
+  {{end}}<a class="tile yellow" href="/sites/{{.Site.ID}}/realtime"><span class="t">Right now</span><span class="bars" aria-hidden="true">{{template "strip" .Minutes}}</span><span class="v num">{{num .Active}}</span><span class="c">{{if eq .Active 1}}visitor{{else}}visitors{{end}}, last 5 minutes</span></a>
 </div>
-<p class="compare">Changes are against the {{.PrevLabel}} before.</p>
+<p class="note">{{.Note}}</p>
 
-<section class="card">
-  <div class="card-head">
-    <h2>Visitors and page views</h2>
-    <div class="legend">
-      <span><i class="key k1"></i>Visitors</span>
-      <span><i class="key k2"></i>Page views</span>
-    </div>
-  </div>
-  {{if .Empty}}<p class="empty">Nothing recorded for this period yet. See <a href="/sites/{{.Site.ID}}/setup">Setup</a> for the tracking snippet.</p>
-  {{else}}<div id="chart" class="chart"></div>
-  <script type="application/json" id="chart-data">{{.Chart}}</script>
-  <details class="tableview">
-    <summary>Show as a table</summary>
-    <div class="scroll"><table class="plain">
-      <thead><tr><th scope="col">{{if .Period.Hourly}}Hour{{else}}Day{{end}}</th><th scope="col" class="n">Visitors</th><th scope="col" class="n">Page views</th></tr></thead>
-      <tbody>{{range .Rows}}<tr><td>{{.Label}}</td><td class="n">{{num .Visitors}}</td><td class="n">{{num .Views}}</td></tr>{{end}}</tbody>
-    </table></div>
-  </details>{{end}}
-</section>
+{{template "chart" .Chart}}
 
-<div class="grid">
-  {{range .Cards}}<section class="card" id="card-{{.Def.ID}}">{{template "panel" .Panel}}</section>{{end}}
-  <section class="card" id="props"><div class="card-head"><h2>Event properties</h2></div><p class="empty">Choose “Properties” beside an event to see what was sent with it.</p></section>
-</div>
+<div class="panels">
+  {{range .Panels}}<section class="panel" id="p-{{.CardID}}" aria-label="{{.Title}}">{{template "panel" .}}</section>
+  {{end}}<section class="panel" id="p-props" aria-label="Event properties"{{if .PropsURL}} hx-get="{{.PropsURL}}" hx-trigger="load" hx-swap="innerHTML"{{end}}>{{template "props" .Props}}</section>
+</div>{{end}}
 {{template "bottom" .Base}}

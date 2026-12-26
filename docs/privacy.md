@@ -28,10 +28,10 @@ A test, `TestNoRawIdentifiersOnDisk`, sends traffic and then reads the database 
 | Screen width class | `lg` | yes |
 | Browser language | `en-GB` | yes |
 | Country, and region and city if you ask for them | `GB` | yes |
-| Timezone (TypeScript edition) | `Europe/London` | no: see [below](#network-and-connection-details) |
-| Network operator's name and number (TypeScript edition) | `Example Broadband Ltd`, `64496` | no |
-| HTTP and TLS version of the connection (TypeScript edition) | `HTTP/3`, `TLSv1.3` | no |
-| Data centre of the host that took the request (TypeScript edition) | `LHR` | no |
+| Timezone | `Europe/London` | no: see [below](#network-and-connection-details) |
+| Network operator's name and number | `Example Broadband Ltd`, `64496` | no |
+| HTTP and TLS version of the connection | `HTTP/3`, `TLSv1.3` | no |
+| Data centre of the host that took the request | `LHR` | no |
 | A visitor hash and a visit ID | 8 bytes each | |
 | The ID from `identify()` | `user-123` | **off unless you turn it on** |
 
@@ -39,7 +39,7 @@ The switches are per site: see [Configuration](../go/docs/configuration.md#site-
 
 ### Network and connection details
 
-The TypeScript edition also keeps, with each event, the visitor's timezone, the name and number of the network operator their connection comes through, the HTTP and TLS version, and which of the host's data centres took the request. It keeps them **whenever the host or a [trusted sender](tracking.md#passing-on-the-visitors-network-and-connection) provides them. There is no switch for them**, for a site or for the installation, and the site's location setting does not apply to them. The Go edition keeps none of them.
+goodwill also keeps, with each event, the visitor's timezone, the name and number of the network operator their connection comes through, the HTTP and TLS version, and which of the host's data centres took the request. It keeps them **whenever a [trusted sender](tracking.md#passing-on-the-visitors-network-and-connection) provides them, and in the TypeScript edition also whenever the host does. There is no switch for them**, for a site or for the installation, and the site's location setting does not apply to them.
 
 Be clear about what that adds:
 
@@ -49,9 +49,9 @@ Be clear about what that adds:
 
 If you do not want them stored, the way is not to provide them:
 
-- **From your own server or relay**, leave the six fields out of what it sends. Nothing is taken from the host for an event sent on behalf of a visitor.
-- **On Cloudflare**, for visitors whose browsers reach goodwill directly, these values come with every request and are always stored. The only way to avoid that is to run goodwill on your own server instead, without setting the headers that carry them.
-- **On your own server**, they are read only from the headers you name in the [settings](../ts/docs/install.md#settings). Name none, and nothing is stored.
+- **From your own server or relay**, leave the six fields out of what it sends. Nothing is taken from the host for an event sent on behalf of a visitor. In the Go edition this is the only way they arrive: it reads none of them from a request itself.
+- **The TypeScript edition on Cloudflare**: for visitors whose browsers reach goodwill directly, these values come with every request and are always stored. The only way to avoid that is to run goodwill on your own server instead, without setting the headers that carry them.
+- **The TypeScript edition on your own server**: they are read only from the headers you name in the [settings](../ts/docs/install.md#settings). Name none, and nothing is stored.
 
 As with addresses, none of this is used for counting: the visitor hash is computed from the address and user agent only.
 
@@ -108,7 +108,7 @@ It also keeps a log of every change to who may see what: when, who made it, abou
 
 To remove a person, an administrator opens **Settings → People**, the person's name, and "Remove". That deletes their row, everything they were given and their sessions. The lines of the log that name them stay; to remove those as well, delete them from the `access_log` table in the database. None of this has anything to do with the visitors of your sites, about whom nothing of the kind is kept.
 
-The Go edition keeps only its accounts: a username and a password hash.
+The Go edition keeps only its accounts: a username, a password hash, whether the account is an administrator, and which sites it was given at which level. It keeps no log of changes to these; they are made from the command line, by whoever can run commands on the server. `goodwill user remove` deletes an account with its sessions and everything it was given.
 
 ## Things goodwill cannot do for you
 

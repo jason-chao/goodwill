@@ -29,4 +29,9 @@ jobs:
       - run: npm test
       - name: Both editions serve the same tracker
         run: cmp public/script.js ../go/tracker/script.js
+      - name: Both editions have the same dashboard stylesheet and script
+        run: |
+          cmp public/static/app.css ../go/web/static/app.css
+          cmp public/static/app.js ../go/web/static/app.js
+          cmp public/static/vendor/htmx.min.js ../go/web/static/vendor/htmx.min.js
       - run: npm run check:bundle
