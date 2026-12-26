@@ -46,6 +46,25 @@ export const KIND = { pageview: 1, custom: 2, performance: 3, identify: 4 } as c
 
 export interface Location { country: string; region: string; city: string }
 
+/**
+ * What the host, or a trusted sender, knows about a visitor's connection besides where it is. Each part
+ * stands alone: "" (null for the number) where it is not known.
+ */
+export interface Network {
+  /** The visitor's timezone as an IANA name, e.g. "Europe/London". */
+  tz: string;
+  /** The number of the network the visitor connects through (its autonomous system number). */
+  asn: number | null;
+  /** That network's name. */
+  network: string;
+  /** "HTTP/1.1", "HTTP/2" or "HTTP/3". */
+  http: string;
+  /** "TLSv1.2" or "TLSv1.3". */
+  tls: string;
+  /** The host's data centre that took the request, as three capital letters. */
+  colo: string;
+}
+
 /** What the host (Worker or server) tells the program about itself. */
 export interface Config {
   version: string;
@@ -74,6 +93,8 @@ export interface Caller {
   address: string;
   /** Where the host says the caller is, when it knows (Cloudflare does; a server may be told by a header). */
   location?: Location | null;
+  /** What the host says about the caller's connection, when it knows. */
+  network?: Network | null;
 }
 
 export interface Host {

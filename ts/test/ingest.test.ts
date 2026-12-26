@@ -149,6 +149,105 @@ describe("POST /api/send", () => {
     expect(rows.map((r) => [r.country, r.region, r.city])).toEqual([["DE", "DE-BE", null], [null, null, null], ["FR", null, null]]);
   });
 
+  const NET = { timezone: "Europe/London", asn: 64496, network: "Example Broadband Ltd", protocol: "HTTP/3", tls: "TLSv1.3", colo: "LHR" };
+  const STORED = { tz: "Europe/London", asn: 64496, network: "Example Broadband Ltd", http: "HTTP/3", tls: "TLSv1.3", colo: "LHR" };
+  const NOTHING = { tz: null, asn: null, network: null, http: null, tls: null, colo: null };
+  const net = (r: Row) => ({ tz: r.tz, asn: r.asn, network: r.network, http: r.http, tls: r.tls, colo: r.colo });
+
+  it("takes the visitor's network and connection from a trusted sender only", async () => {
+    const e = await setup(), auth = await e.key();
+    await ok(e.send("event", { hostname: "example.com", url: "/", ...NET }));
+    await ok(e.send("event", { hostname: "example.com", url: "/", ...NET }, auth));
+    await ok(e.send("event", { hostname: "example.com", url: "/", ...NET, asn: "64496", colo: "lhr", network: "  Example \t Broadband\u0000 Ltd " }, auth));
+    const rows = await e.rows();
+    expect(rows.map(net)).toEqual([NOTHING, STORED, STORED]);
+    // A trusted address counts as much as a key.
+    const t = await setup((s) => { s.settings.trusted_sources = ["192.0.2.0/28"]; });
+    await ok(t.send("event", { hostname: "example.com", url: "/", ...NET }, { "x-test-ip": "192.0.2.5" }));
+    await ok(t.send("event", { hostname: "example.com", url: "/", ...NET }, { "x-test-ip": "192.0.2.77" }));
+    expect((await t.rows()).map(net)).toEqual([STORED, NOTHING]);
+  });
+
+  it("keeps them whatever the site's settings say, for every kind of event", async () => {
+    const e = await setup((s) => { s.settings.collect = { referrer: false, user_agent: false, screen: false, language: false, utm: false, props: false, identify: true, performance: true, location: "none" }; });
+    const auth = await e.key();
+    await ok(e.send("event", { hostname: "example.com", url: "/", country: "GB", ...NET }, auth));
+    await ok(e.send("event", { hostname: "example.com", url: "/", name: "signup", ...NET }, auth));
+    await ok(e.send("identify", { hostname: "example.com", id: "u1", ...NET }, auth));
+    await ok(e.send("performance", { hostname: "example.com", url: "/", lcp: 1200, ...NET }, auth));
+    const rows = await e.rows();
+    expect(rows.map((r) => r.kind)).toEqual([KIND.pageview, KIND.custom, KIND.identify, KIND.performance]);
+    expect(rows.map(net)).toEqual([STORED, STORED, STORED, STORED]);
+    expect(rows[0]!.country).toBeNull();
+  });
+
+  it("drops a bad value alone, and never refuses the event over one", async () => {
+    const e = await setup(), auth = await e.key();
+    const bad: [Row, Row][] = [
+      [{ timezone: "Europe/ London" }, { tz: null }], [{ timezone: 60 }, { tz: null }], [{ timezone: ["Europe/London"] }, { tz: null }],
+      [{ asn: 0 }, { asn: null }], [{ asn: "AS64496" }, { asn: null }], [{ asn: 4294967296 }, { asn: null }], [{ asn: { n: 1 } }, { asn: null }], [{ asn: true }, { asn: null }],
+      [{ network: "\u0000 \t" }, { network: null }], [{ network: 12 }, { network: null }], [{ network: { name: "x" } }, { network: null }],
+      [{ protocol: "SPDY/3" }, { http: null }], [{ protocol: 2 }, { http: null }],
+      [{ tls: "none" }, { tls: null }], [{ tls: false }, { tls: null }],
+      [{ colo: "LONDON" }, { colo: null }], [{ colo: null }, { colo: null }], [{ colo: [] }, { colo: null }],
+    ];
+    for (const [sent] of bad) await ok(e.send("event", { hostname: "example.com", url: "/", ...NET, ...sent }, auth));
+    // Everything wrong at once, and as one event of a batch among good ones.
+    await ok(e.send("event", { hostname: "example.com", url: "/", timezone: {}, asn: [], network: 1, protocol: null, tls: 13, colo: true }, auth));
+    const rows = await e.rows();
+    expect(rows).toHaveLength(bad.length + 1);
+    bad.forEach(([sent, lost], i) => expect(net(rows[i]!), JSON.stringify(sent)).toEqual({ ...STORED, ...lost }));
+    expect(net(rows.at(-1)!)).toEqual(NOTHING);
+
+    const batch = await ok(e.post("/api/batch", [
+      { type: "event", payload: { website: e.site.publicId, hostname: "example.com", url: "/a", ...NET } },
+      { type: "event", payload: { website: e.site.publicId, hostname: "example.com", url: "/b", ...NET, asn: "x", tls: 1, network: { a: 1 } } },
+      { type: "event", payload: { website: e.site.publicId, hostname: "example.com", url: "/c" } },
+    ], auth));
+    expect(await batch.json()).toMatchObject({ size: 3, processed: 3, errors: 0 });
+    expect((await e.rows()).slice(-3).map(net)).toEqual([STORED, { ...STORED, asn: null, tls: null, network: null }, NOTHING]);
+  });
+
+  it("uses what the host knows about a connection, but never for someone else's event", async () => {
+    const e = await setup(), auth = await e.key();
+    const hosts = { "x-test-network": JSON.stringify({ timezone: "Europe/Berlin", asn: 64511, network: "Example Hosting GmbH", protocol: "HTTP/2", tls: "TLSv1.2", colo: "FRA" }) };
+    const HOSTS = { tz: "Europe/Berlin", asn: 64511, network: "Example Hosting GmbH", http: "HTTP/2", tls: "TLSv1.2", colo: "FRA" };
+    await ok(e.send("event", { hostname: "example.com", url: "/" }, hosts));                                   // a browser, straight to us
+    await ok(e.send("event", { hostname: "example.com", url: "/", ...NET }, hosts));                           // which cannot say otherwise
+    await ok(e.send("event", { hostname: "example.com", url: "/", ip: "203.0.113.9" }, { ...auth, ...hosts })); // a server, for a visitor elsewhere
+    await ok(e.send("event", { hostname: "example.com", url: "/", ip: "203.0.113.9", network: "Example Mobile", colo: "HKG" }, { ...auth, ...hosts }));
+    await ok(e.send("event", { hostname: "example.com", url: "/", network: "Example Mobile", tls: "none" }, { ...auth, ...hosts })); // a trusted sender about itself
+    expect((await e.rows()).map(net)).toEqual([
+      HOSTS, HOSTS, NOTHING, { ...NOTHING, network: "Example Mobile", colo: "HKG" },
+      // What it supplied wins, part by part; the rest is the host's, as it is the one connected.
+      { ...HOSTS, network: "Example Mobile" },
+    ]);
+  });
+
+  it("stores events without those values in a database that has not been given the columns yet", async () => {
+    const e = await setup(), auth = await e.key();
+    for (const c of ["tz", "asn", "network", "http", "tls", "colo"]) e.db.raw.exec(`alter table events drop column ${c}`);
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    await ok(e.send("event", { hostname: "example.com", url: "/a", ...NET, country: "GB" }, auth));
+    await ok(e.send("event", { hostname: "example.com", url: "/b", name: "signup", data: { plan: "free" } }));
+    const batch = await ok(e.post("/api/batch", [1, 2, 3].map((i) => ({ type: "event", payload: { website: e.site.publicId, hostname: "example.com", url: `/c${i}`, ...NET } })), auth));
+    expect(await batch.json()).toMatchObject({ processed: 3, errors: 0 });
+    // At once, not after the waits meant for a busy database; and said once, not for every event.
+    expect(timers).not.toHaveBeenCalled();
+    expect(said.mock.calls.filter((c) => String(c[0]).includes("0002-visitor-network.sql"))).toHaveLength(1);
+    const rows = await e.rows();
+    expect(rows.map((r) => r.path)).toEqual(["/a", "/b", "/c1", "/c2", "/c3"]);
+    expect(rows[0]).toMatchObject({ country: "GB", browser: "Chrome" });
+    expect(rows[1]!.props).toBe('{"plan":"free"}');
+    expect(Object.keys(rows[0]!)).not.toContain("network");
+    // Once the columns are there, the same program fills them.
+    e.db.raw.exec(readFileSync(new URL("../migrations/0002-visitor-network.sql", import.meta.url), "utf8"));
+    await ok(e.send("event", { hostname: "example.com", url: "/d", ...NET }, auth));
+    expect(net((await e.rows()).at(-1)!)).toEqual(STORED);
+    vi.restoreAllMocks();
+  });
+
   it("looks an address up only where the installation has a location database", async () => {
     const e = await setup(undefined, { lookup: (a) => (a === "203.0.113.9" ? { country: "NL", region: "", city: "" } : null) }), auth = await e.key();
     await ok(e.send("event", { hostname: "example.com", url: "/", ip: "203.0.113.9" }, auth));

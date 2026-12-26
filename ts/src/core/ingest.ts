@@ -2,7 +2,7 @@
 // that script and its client libraries work unchanged.
 import { Hono } from "hono";
 import { isbot } from "isbot";
-import { KIND, type Host, type Location, type Param, type Site, type Statement } from "./types.ts";
+import { KIND, type Host, type Location, type Network, type Param, type Site, type Statement } from "./types.ts";
 import { checkIngestKey, type Sites } from "./sites.ts";
 import { BEFORE_SALT, newSeen, type Identity, type Seen } from "./identity.ts";
 import { contains, formatAddr, maskTo, parseAddr, parsePrefixes, type Addr } from "./net.ts";
@@ -21,15 +21,22 @@ const ACCEPTED: Result = { status: 200, message: "" };
 const refuse = (status: number, message: string): Result => ({ status, message });
 
 /** What one HTTP request contributes to every event it carries. */
-interface Sender { addr: Addr | null; location: Location | null; userAgent: string; origin: string; key: string; websiteId: string; isBot: boolean }
+interface Sender { addr: Addr | null; location: Location | null; network: Network | null; userAgent: string; origin: string; key: string; websiteId: string; isBot: boolean }
 
 const INSERT = `insert into events (
   site_id, ts, local_day, local_hour, kind, name, visitor, visit,
   host, path, title, ref_host, ref_path, channel,
   utm_source, utm_medium, utm_campaign, utm_content, utm_term,
   browser, os, device, screen, lang, country, region, city,
-  tag, distinct_id, lcp, inp, cls, fcp, ttfb, props
-) values (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?)`;
+  tag, distinct_id, lcp, inp, cls, fcp, ttfb, props,
+  tz, asn, network, http, tls, colo
+) values (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?,?,?)`;
+
+/** The six columns added last, and how many values the statement above binds for them. */
+const LATE_COLUMNS = /no column named (tz|asn|network|http|tls|colo)\b/;
+const INSERT_BEFORE = INSERT.replace(",\n  tz, asn, network, http, tls, colo", "").replace(", ?,?,?,?,?,?)", ")");
+/** The same statements for a database that has not been given those columns yet: the event without them. */
+const withoutLate = (list: Statement[]): Statement[] => list.map((s) => (s.sql === INSERT ? { sql: INSERT_BEFORE, params: s.params!.slice(0, -6) } : s));
 
 const nz = (s: string | undefined): Param => (s ? s : null);
 /**
@@ -75,6 +82,8 @@ function wellFormed(env: unknown): boolean {
   for (const k of ["lcp", "inp", "cls", "fcp", "ttfb"]) if (p[k] != null && typeof p[k] !== "number") return false;
   if (p.timestamp != null && typeof p.timestamp !== "number" && typeof p.timestamp !== "string") return false;
   if (p.data != null && (typeof p.data !== "object" || Array.isArray(p.data))) return false;
+  // timezone, asn, network, protocol, tls and colo are deliberately not checked here: one of them being of
+  // the wrong type or malformed loses that one value and nothing else.
   return true;
 }
 
@@ -82,6 +91,7 @@ export function ingestRoutes(host: Host, sites: Sites, identity: Identity): Hono
   const app = new Hono();
   // The property catalogue is not rewritten for every event: each copy of the program remembers what it has already noted today.
   const notedProps = new Map<string, string>();
+  let warnedLate = false;
 
   const cors = (h: Headers) => {
     h.set("Access-Control-Allow-Origin", "*");
@@ -108,7 +118,7 @@ export function ingestRoutes(host: Host, sites: Sites, identity: Identity): Hono
   function sender(req: Request, extra: unknown): Sender {
     const who = host.caller(req, extra), auth = req.headers.get("authorization") ?? "", userAgent = req.headers.get("user-agent") ?? "";
     return {
-      addr: parseAddr(who.address), location: who.location ?? null, userAgent,
+      addr: parseAddr(who.address), location: who.location ?? null, network: who.network ?? null, userAgent,
       origin: req.headers.get("origin") ?? "", websiteId: req.headers.get("x-umami-website-id") ?? "",
       key: auth.length > 7 && auth.slice(0, 7).toLowerCase() === "bearer " ? auth.slice(7).trim() : "",
       // A request that does not say what it is, or says it is a crawler or a script.
@@ -155,9 +165,12 @@ export function ingestRoutes(host: Host, sites: Sites, identity: Identity): Hono
 
     let addr = from.addr, userAgent = from.userAgent, ts = now;
     let location: Location | null = null, spokenFor = false;
+    let said: Network | null = null;
     if (trusted) {
       // A sender that sits behind a network which already knows where the visitor is can pass that on.
       location = enrich.suppliedLocation(str("country"), str("region"), str("city"));
+      // And what it knows of the visitor's connection. Whatever is wrong with these, the event is still kept.
+      said = enrich.suppliedNetwork(p);
       if (str("ip")) {
         const a = parseAddr(str("ip"));
         if (!a) return refuse(400, "ip is not a valid address");
@@ -213,6 +226,15 @@ export function ingestRoutes(host: Host, sites: Sites, identity: Identity): Hono
       if (found) where = { country: found.country, region: collect.location === "country" ? "" : found.region, city: collect.location === "city" ? found.city : "" };
     }
 
+    // The visitor's connection: each part from the trusted sender if it gave one, otherwise from the host, but
+    // only when the event is about whoever is connected. When a sender speaks for someone else the host's
+    // values describe the sender. There is no setting for these: they are kept whenever they are known.
+    const own = spokenFor ? null : from.network;
+    const net: Network = {
+      tz: said?.tz || own?.tz || "", asn: said?.asn ?? own?.asn ?? null, network: said?.network || own?.network || "",
+      http: said?.http || own?.http || "", tls: said?.tls || own?.tls || "", colo: said?.colo || own?.colo || "",
+    };
+
     let id;
     try { id = await patiently(() => identity.identify(site, addr, userAgent, ts, now, seen)); } catch (e) { console.error("identify failed:", (e as Error).message); return refuse(503, "busy, try again shortly"); }
     if (id === BEFORE_SALT) return refuse(400, "timestamp is older than the current salt interval");
@@ -230,6 +252,7 @@ export function ingestRoutes(host: Host, sites: Sites, identity: Identity): Hono
         nz(where.country), nz(where.region), nz(where.city),
         nz(enrich.truncate(str("tag"), 50)), nz(collect.identify ? enrich.truncate(str("id"), 50) : ""),
         vitals.lcp!, vitals.inp!, vitals.cls!, vitals.fcp!, vitals.ttfb!, keys.length > 0 ? JSON.stringify(props) : null,
+        nz(net.tz), net.asn, nz(net.network), nz(net.http), nz(net.tls), nz(net.colo),
       ],
     });
     for (const k of keys) {
@@ -250,7 +273,16 @@ export function ingestRoutes(host: Host, sites: Sites, identity: Identity): Hono
   async function store(seen: Seen, out: Statement[]): Promise<boolean> {
     out.push(...identity.finish(seen));
     if (out.length === 0) return true;
-    try { await patiently(() => host.db.batch(out)); return true; } catch (e) { console.error("writing events failed:", (e as Error).message); notedProps.clear(); return false; }
+    // An installation upgraded before its database was (see migrations/) must not lose events over it: they
+    // are stored without the newer columns, at once rather than after the waits meant for a busy database.
+    const write = async () => {
+      try { await host.db.batch(out); } catch (e) {
+        if (!LATE_COLUMNS.test((e as Error).message ?? "")) throw e;
+        if (!warnedLate) { warnedLate = true; console.error("the events table lacks the columns for visitors' network details: run migrations/0002-visitor-network.sql. Events are stored without them until then."); }
+        await host.db.batch(withoutLate(out));
+      }
+    };
+    try { await patiently(write); return true; } catch (e) { console.error("writing events failed:", (e as Error).message); notedProps.clear(); return false; }
   }
 
   app.get("/api/heartbeat", (c) => c.json({ ok: true }));

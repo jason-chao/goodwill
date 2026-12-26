@@ -1,7 +1,7 @@
 // A stand-in host for tests: a SQLite database in memory (or in a file, when a test looks at the bytes on disk),
 // a clock the test moves, and a caller described by test-only headers.
 import { openDb } from "../src/core/sqlite.ts";
-import { suppliedLocation } from "../src/core/enrich.ts";
+import { suppliedLocation, suppliedNetwork } from "../src/core/enrich.ts";
 import type { Config, Host } from "../src/core/types.ts";
 
 export const BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
@@ -17,7 +17,13 @@ export function testHost(opts: { file?: string; config?: Partial<Config>; lookup
     config: { version: "test", host: "server", secret: "test-secret", secureCookies: false, eventsPerMinute: 600, maxBodyBytes: 65536, ...opts.config },
     caller(req) {
       const country = req.headers.get("x-test-country");
-      return { address: req.headers.get("x-test-ip") ?? CLIENT, location: country ? suppliedLocation(country, req.headers.get("x-test-region") ?? "", req.headers.get("x-test-city") ?? "") : null };
+      // What the host knows of the connection, as JSON under the names a payload would use.
+      const net = req.headers.get("x-test-network");
+      return {
+        address: req.headers.get("x-test-ip") ?? CLIENT,
+        location: country ? suppliedLocation(country, req.headers.get("x-test-region") ?? "", req.headers.get("x-test-city") ?? "") : null,
+        network: net ? suppliedNetwork(JSON.parse(net)) : null,
+      };
     },
     async allowEvent(address) {
       const w = Math.floor(state.now / 60);

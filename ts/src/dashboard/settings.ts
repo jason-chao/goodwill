@@ -219,6 +219,7 @@ ${note.error ? html`<p class="error" role="alert">${note.error}</p>` : ""}${note
         </fieldset>
         <fieldset><legend>Location kept with each event</legend>
           ${radios("location", LOCATIONS, s.collect.location)}
+          <p class="help">Always kept as well, when ${config.host === "cloudflare" ? "Cloudflare" : "your proxy"} or a trusted sender provides them: the visitor’s timezone, the name and number of their network operator, the HTTP and TLS version, and the data centre that took the request. There is no setting for these.</p>
         </fieldset>
         <fieldset class="last"><legend>What identifies a visitor for the day</legend>
           ${radios("ip_mode", IDENTITIES, s.ip_mode)}

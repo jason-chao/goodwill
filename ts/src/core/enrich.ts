@@ -7,7 +7,7 @@
 // be shorter, because the built-in does not agree with Go: URL parsing, trimming, changing case and
 // writing JSON all differ in small ways.
 
-import type { Location } from "./types.ts";
+import type { Location, Network } from "./types.ts";
 
 // ---------------------------------------------------------------------------------------------------
 // Text
@@ -578,6 +578,46 @@ export function suppliedLocation(country: string, region: string, city: string):
   // A city that starts like a formula is dropped, so that an export opened in a spreadsheet is safe.
   if (cleaned !== "" && !"=+-@".includes(cleaned[0]!)) loc.city = cleaned;
   return loc;
+}
+
+/** What may be said about a visitor's connection, as it arrives: from a payload, a header, or the host. */
+export interface SuppliedNetwork { timezone?: unknown; asn?: unknown; network?: unknown; protocol?: unknown; tls?: unknown; colo?: unknown }
+
+/**
+ * Checks what a trusted sender or the host says about a visitor's connection. Each part is judged on its
+ * own: one that is missing, of the wrong type or malformed is left out, and never spoils the others. Nothing
+ * here can fail, whatever is passed in.
+ */
+export function suppliedNetwork(s: SuppliedNetwork | null | undefined): Network {
+  const out: Network = { tz: "", asn: null, network: "", http: "", tls: "", colo: "" };
+  if (typeof s !== "object" || s === null) return out;
+  // Read with care: the host's description of a request is not a plain object everywhere.
+  const text = (k: keyof SuppliedNetwork): string => { try { const v = s[k]; return typeof v === "string" ? v : ""; } catch { return ""; } };
+  let number: unknown;
+  try { number = s.asn; } catch { /* left out */ }
+
+  // The name is kept as given without asking whether this runtime knows it: the list of zones changes.
+  const tz = text("timezone");
+  // Every real name starts with a letter; one that starts with a sign would read as a formula in a spreadsheet.
+  if (/^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/.test(tz) && !tz.includes("..")) out.tz = tz;
+
+  const asn = typeof number === "number" ? number : typeof number === "string" && /^[0-9]{1,10}$/.test(number) ? Number(number) : NaN;
+  if (Number.isInteger(asn) && asn >= 1 && asn <= 4294967295) out.asn = asn;
+
+  // Control characters are taken out (those that are white space count as white space), as is half of a
+  // character pair on its own, which a database may refuse; any run of white space becomes one space.
+  const words = text("network").replace(/[\x00-\x08\x0e-\x1f\x7f]|\p{Cs}/gu, "").split(/\s+/).filter((w) => w !== "");
+  const name = truncate(words.join(" "), 100).trimEnd();
+  // A name that starts like a formula is dropped, so that an export opened in a spreadsheet is safe.
+  if (name !== "" && !"=+-@".includes(name[0]!)) out.network = name;
+
+  const http = text("protocol");
+  if (/^HTTP\/[0-9](\.[0-9])?$/.test(http)) out.http = http;
+  const tls = text("tls");
+  if (/^TLSv1(\.[0-3])?$/.test(tls)) out.tls = tls;
+  const colo = upper(text("colo"));
+  if (/^[A-Z]{3}$/.test(colo)) out.colo = colo;
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------------

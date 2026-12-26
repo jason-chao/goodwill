@@ -18,6 +18,8 @@ const AFTER = at("2026-04-02T12:00:00Z");
 const MIDWAY = at("2026-03-29T12:00:00Z");
 // The last day with events, at 13:00 in London: periods ending today are still running.
 const LAST = at("2026-03-31T12:00:00Z");
+// When the installation began to keep visitors' network details: the middle of a day with events either side.
+const UPGRADED = at("2026-03-29T13:00:00Z");
 const config: Config = { version: "test", host: "server", secret: "s", secureCookies: false, eventsPerMinute: 0, maxBodyBytes: 65536 };
 
 type EventRow = Record<string, string | number | null | undefined>;
@@ -43,8 +45,23 @@ async function seed(second = "week") {
   const sites = sitesOf(db, () => AFTER);
   const one = await sites.create({ name: "Daily", timezone: TZ, saltInterval: "day" });
   const two = await sites.create({ name: "Weekly", timezone: TZ, saltInterval: second });
-  for (const e of specEvents) await insert(db, { ...e, visitor: `${e.visitor}@${e.local_day}`, visit: `${e.visit}@${e.local_day}` });
+  let n = 0;
+  for (const e of specEvents) await insert(db, { ...e, ...connection(e, n++), visitor: `${e.visitor}@${e.local_day}`, visit: `${e.visit}@${e.local_day}` });
   return { db, sites, one, two };
+}
+
+/**
+ * What an installation upgraded part-way through 29 March holds: nothing about the connection on the events
+ * before then, and from then on most of it for most events, never the same parts for all of them.
+ */
+function connection(e: EventRow, n: number): EventRow {
+  if (Number(e.ts) < UPGRADED) return {};
+  const pick = <T>(list: T[], step: number) => list[Math.floor(n / step) % list.length]!;
+  return {
+    tz: pick(["Europe/London", "Europe/London", "Asia/Hong_Kong", null], 1), asn: 64496 + (n % 3),
+    network: pick(["Example Broadband Ltd", "Example Mobile", null, "Example University Network", "Example Broadband Ltd"], 1),
+    http: pick(["HTTP/2", "HTTP/3", "HTTP/3"], 2), tls: pick(["TLSv1.3", "TLSv1.3", "TLSv1.2", null], 3), colo: pick(["LHR", "HKG", "FRA", null, "LHR"], 2),
+  };
 }
 
 const day = (d: number) => zoned(2026, 3, d, 0, TZ); // day 32 is 1 April
@@ -93,6 +110,8 @@ async function compareEverything(db: Db, site: Site, now: number) {
 }
 
 afterEach(() => { vi.restoreAllMocks(); });
+// Much here is compared range by range and dimension by dimension, which is slow when other test files run beside it.
+vi.setConfig({ testTimeout: 90_000 });
 
 describe("daily summaries", () => {
   it("give exactly what the events give once every day is summarised", async () => {
@@ -112,6 +131,36 @@ describe("daily summaries", () => {
 
     const planned = await compareEverything(db, one, AFTER);
     expect(planned).toBe(44); // every range but the one that is today alone
+
+    // The comparison above covered the dimensions added later, on days from before them, after them and across both.
+    const perDay = async (dim: string) => Object.fromEntries((await db.all<{ local_day: number; n: number }>(
+      "select local_day, count(*) as n from summary_values where site_id = ? and dim = ? group by 1", [one.id, dim])).map((r) => [r.local_day, r.n]));
+    for (const dim of ["timezone", "network", "http", "tls", "colo"]) {
+      const rows = await perDay(dim);
+      expect(Object.keys(rows).map(Number).sort(), dim).toEqual([20260329, 20260330, 20260331]);
+      expect(await readBreakdown(db, range(one.id, 27, 29), dim, 10, await planSummary(db, one, range(one.id, 27, 29), AFTER)), dim).toEqual([]);
+      expect((await readBreakdown(db, range(one.id, 27, 32), dim, 10, await planSummary(db, one, range(one.id, 27, 32), AFTER))).length, dim).toBeGreaterThan(1);
+    }
+    expect((await perDay("network"))[20260330]).toBe(3);
+  }, 30_000);
+
+  it("need no rebuilding after an upgrade: a day summarised before it says what its events say", async () => {
+    // Summaries made by the version before: no rows at all for the dimensions it did not know.
+    const { db, sites, one } = await seed();
+    await db.run("update events set tz = null, asn = null, network = null, http = null, tls = null, colo = null where ts < ?", [day(31)]);
+    await buildSummaries(db, sites, at("2026-03-31T12:00:00Z"), 60_000);
+    await db.run("delete from summary_values where dim in ('timezone', 'network', 'http', 'tls', 'colo')");
+    // The next day is summarised by this version, with the new values in it.
+    expect(await buildSummaries(db, sites, AFTER, 60_000)).toEqual({ built: 2, remaining: 0 });
+    for (const dim of ["timezone", "network", "http", "tls", "colo"]) {
+      for (const [from, to] of [[27, 31], [27, 32], [30, 32], [27, 34]] as const) {
+        const q = range(one.id, from, to), plan = await planSummary(db, one, q, AFTER);
+        expect(plan, `${from} to ${to}`).not.toBeNull();
+        expect(await readBreakdown(db, q, dim, 10, plan), `${dim} ${from} to ${to}`).toEqual(await breakdown(db, q, dim, 10));
+      }
+      expect(await breakdown(db, range(one.id, 27, 31), dim, 10), dim).toEqual([]);
+      expect((await breakdown(db, range(one.id, 27, 32), dim, 10)).length, dim).toBeGreaterThan(0);
+    }
   });
 
   it("add today, and days not summarised yet, from the events", async () => {
@@ -127,7 +176,7 @@ describe("daily summaries", () => {
     expect(await buildSummaries(db, sites, later, 60_000)).toEqual({ built: 1, remaining: 0 });
     expect(await planSummary(db, one, range(one.id, 27, 32), later)).toMatchObject({ lastDay: 20260329, rest: { from: day(30) } });
     await compareEverything(db, one, later);
-  }, 20_000);
+  });
 
   it("are kept only for sites that recognise visitors for one day, and never used with filters", async () => {
     const { db, sites, one, two } = await seed();
@@ -355,13 +404,13 @@ describe("pages with daily summaries", () => {
     const page = await get("/sites/1?period=90d");
     expect(page.status).toBe(200);
     // The sites, two plans, the headline numbers of both periods, the chart's two series, who is here
-    // now, and five panels. Of the events: today, the same hours of the last day before, and right now.
-    expect(seen).toHaveLength(20);
-    expect(seen.filter((sql) => /\bevents\b/.test(sql))).toHaveLength(11);
+    // now, and six panels. Of the events: today, the same hours of the last day before, and right now.
+    expect(seen).toHaveLength(21);
+    expect(seen.filter((sql) => /\bevents\b/.test(sql))).toHaveLength(12);
     // The chart of another measure asks one more thing of today, and nothing more of the past.
     seen.length = 0;
     await get("/sites/1?period=90d&measure=bounce");
-    expect(seen).toHaveLength(21);
+    expect(seen).toHaveLength(22);
     // The properties of the most common event are fetched by the page once it is up.
     const follow = /id="p-props"[^>]* hx-get="([^"]+)"/.exec(await page.text())![1]!.replaceAll("&amp;", "&");
     seen.length = 0;

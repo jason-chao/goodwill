@@ -25,9 +25,12 @@ export const cardDefs: CardDef[] = [
   { id: "pages", title: "Pages", tabs: [{ dim: "path", label: "Pages" }, { dim: "entry", label: "Entry pages" }] },
   { id: "sources", title: "Sources", tabs: [{ dim: "referrer", label: "Referrers" }, { dim: "channel", label: "Channels" },
     { dim: "utm_source", label: "UTM source" }, { dim: "utm_medium", label: "UTM medium" }, { dim: "utm_campaign", label: "UTM campaign" }] },
-  { id: "locations", title: "Locations", tabs: [{ dim: "country", label: "Countries" }, { dim: "region", label: "Regions" }, { dim: "city", label: "Cities" }] },
+  { id: "locations", title: "Locations", tabs: [{ dim: "country", label: "Countries" }, { dim: "region", label: "Regions" }, { dim: "city", label: "Cities" },
+    { dim: "timezone", label: "Timezones" }] },
   { id: "tech", title: "Technology", tabs: [{ dim: "browser", label: "Browsers" }, { dim: "os", label: "Operating systems" },
     { dim: "device", label: "Devices" }, { dim: "screen", label: "Screens" }, { dim: "lang", label: "Languages" }] },
+  { id: "network", title: "Network", tabs: [{ dim: "network", label: "Operators" }, { dim: "http", label: "HTTP" }, { dim: "tls", label: "TLS" },
+    { dim: "colo", label: "Data centres" }] },
   { id: "events", title: "Events", tabs: [{ dim: "event", label: "Events" }] },
 ];
 
@@ -42,6 +45,7 @@ const dimLabels = new Map(Object.entries({
   utm_source: "UTM source", utm_medium: "UTM medium", utm_campaign: "UTM campaign",
   country: "Country", region: "Region", city: "City", browser: "Browser",
   os: "Operating system", device: "Device", screen: "Screen", lang: "Language", tag: "Tag",
+  timezone: "Timezone", network: "Network", http: "HTTP", tls: "TLS", colo: "Data centre",
 }));
 export const dimLabel = (dim: string): string => dimLabels.get(dim) ?? "";
 
@@ -135,7 +139,8 @@ export async function buildPanel(db: Db, site: Site, view: View, dim: string, li
   const filterDim = dim === "entry" ? "path" : dim;
   const inForce = filters.find((f) => f.dim === filterDim)?.value;
   const top = Math.max(0, ...rows.map((r) => r.visitors));
-  if (card.id === "locations" && rows.length > 0 && credit?.text) pv.credit = credit;
+  // The timezone shares the panel but is not looked up in that data: it comes from the host or a sender.
+  if (card.id === "locations" && dim !== "timezone" && rows.length > 0 && credit?.text) pv.credit = credit;
   for (const r of rows) {
     const value = r.value === "" ? NONE : r.value;
     const chosen = inForce === value;
@@ -476,7 +481,7 @@ export async function nowView(db: Db, site: Site, now: number): Promise<NowView>
   return { active: r.active, bars: minuteBars(r.minutes, now, zoneOf(site)).bars };
 }
 
-export interface FeedRow { time: string; what: string; path: string; country: string; browser: string; referrer: string }
+export interface FeedRow { time: string; what: string; path: string; country: string; browser: string; referrer: string; network: string }
 export interface RealtimeView {
   active: number; bars: MinuteBar[]; peak: number; total: number; recent: FeedRow[];
   first: string; last: string;
@@ -488,11 +493,11 @@ export interface RealtimeView {
 /** The last half hour of a site. now is in unix seconds. */
 export async function realtimeView(db: Db, site: Site, now: number, credit?: Credit): Promise<RealtimeView> {
   const tz = zoneOf(site);
-  const rt = await realtime(db, site.id, now);
+  const rt = await realtime(db, site.id, now, true);
   const { bars, peak, total } = minuteBars(rt.minutes, now, tz);
   const recent = rt.recent.map((r): FeedRow => ({
     time: clock(r.ts, tz, true), what: r.kind === KIND.custom ? `Event: ${r.name}` : "Page view",
-    path: r.path, country: r.country ? countryName(r.country) : "", browser: r.browser, referrer: r.refHost || "Direct",
+    path: r.path, country: r.country ? countryName(r.country) : "", browser: r.browser, referrer: r.refHost || "Direct", network: r.network ?? "",
   }));
   const view: RealtimeView = { active: rt.active, bars, peak, total, recent, first: bars[0]!.label, last: bars.at(-1)!.label, at: clock(now, tz, true) };
   if (credit?.text && recent.some((r) => r.country !== "")) view.credit = credit;

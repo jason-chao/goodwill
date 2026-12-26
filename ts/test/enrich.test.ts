@@ -4,7 +4,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  channel, host, language, parseAgent, parsePage, parseReferrer, props, screenBucket, suppliedLocation, truncate,
+  channel, host, language, parseAgent, parsePage, parseReferrer, props, screenBucket, suppliedLocation, suppliedNetwork, truncate,
+  type SuppliedNetwork,
 } from "../src/core/enrich.ts";
 import type { Location } from "../src/core/types.ts";
 
@@ -80,6 +81,30 @@ describe("spec/location.json", () => {
       const got = suppliedLocation(c.supplied.country ?? "", c.supplied.region ?? "", c.supplied.city ?? "");
       expect(got, c.name).toEqual(c.want);
     }
+  });
+});
+
+describe("spec/network.json", () => {
+  const spec = read<{ cases: { name: string; supplied: SuppliedNetwork; want: Record<string, string | number> }[] }>("network.json");
+  /** Only what would be stored: the spec leaves out what is dropped. */
+  const kept = (n: ReturnType<typeof suppliedNetwork>) => Object.fromEntries(Object.entries(n).filter(([, v]) => v !== "" && v !== null));
+
+  it("suppliedNetwork", () => {
+    expect(spec.cases.length).toBeGreaterThan(40);
+    for (const c of spec.cases) expect(kept(suppliedNetwork(c.supplied)), c.name).toEqual(c.want);
+  });
+
+  it("never fails, whatever it is given", () => {
+    const odd: unknown[] = [null, undefined, "text", 42, true, [], [1], {}, { nested: { a: 1 } }, () => 1, Symbol("s"), NaN, Infinity, -0, 2 ** 53, "\ud800", new Date(0), Object.create(null)];
+    for (const whole of odd) expect(kept(suppliedNetwork(whole as never))).toEqual({});
+    for (const [i, v] of odd.entries()) {
+      const got = suppliedNetwork({ timezone: v, asn: v, network: v, protocol: v, tls: v, colo: v });
+      // 42 is a network number, and "text" could be a name of either kind. Nothing else here is anything.
+      expect(kept(got), `value ${i}`).toEqual(v === 42 ? { asn: 42 } : v === "text" ? { tz: "text", network: "text" } : {});
+    }
+    // An object that answers for every name, and badly.
+    const hostile = new Proxy({}, { get: () => { throw new Error("no"); } });
+    expect(kept(suppliedNetwork(hostile as never))).toEqual({});
   });
 });
 

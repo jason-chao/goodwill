@@ -21,6 +21,7 @@ goodwill comes in two editions that live side by side in this repository. They a
 | Suits | A small server you already run | Not running a server at all; or signing in through a central service |
 | Managing sites and keys | Command line | Settings page |
 | Location | Built-in country database | What Cloudflare (or your proxy) already knows; a database only on your own server, if you supply one |
+| Network operator, timezone and connection details | Not kept | Kept when the host or a trusted sender provides them |
 | Install | [go/docs/install.md](go/docs/install.md) | [ts/docs/install.md](ts/docs/install.md) |
 
 The rest of this page describes the Go edition unless it says otherwise.

@@ -30,13 +30,32 @@ Give the Worker your address under **Settings → Domains & Routes** in the Clou
 
 Then open the address, sign in as `admin` with the `ADMIN_SECRET` you chose, and go to **Settings** to add a site. Once another way of signing in works (below), remove the emergency secret with `npx wrangler secret delete ADMIN_SECRET`.
 
-`schema.sql` can be run again at any time; upgrading is `git pull`, run it again, and `npx wrangler deploy`.
+### Upgrading on Cloudflare
+
+`schema.sql` can be run again at any time, and makes whatever tables are missing. It cannot add a column to a table that already exists; the files in [`migrations/`](../migrations/) do that. So an upgrade is:
+
+```sh
+git pull
+npx wrangler d1 execute goodwill --remote --file schema.sql
+npx wrangler d1 execute goodwill --remote --file migrations/0002-visitor-network.sql   # once: see below
+npx wrangler deploy
+```
+
+**Change the database before you deploy.** The version already running takes no notice of new columns, while the new version is written for them.
+
+| File | Run it when upgrading from | What it adds |
+|---|---|---|
+| `migrations/0002-visitor-network.sql` | 0.2.0 or earlier | Six columns on `events` for the visitor's [network and connection](../../docs/privacy.md#network-and-connection-details) |
+
+Each file is run once. Running one a second time fails with "duplicate column name" and changes nothing, so if you are not sure whether it has been run, run it. A new installation needs none of them. If the new version is deployed first by mistake, it goes on storing events without the six new values, says so in its log, and its dashboard shows an error until the file has been run.
 
 ### Location on Cloudflare
 
-Cloudflare already tells the Worker which country, region and city each request comes from, so this edition **carries no location database on Cloudflare and looks nothing up**. Each site's location setting decides how much of what Cloudflare says is kept.
+Cloudflare already tells the Worker which country, region and city each request comes from, so this edition **carries no location database on Cloudflare and looks nothing up**. Each site's location setting decides how much of what Cloudflare says is kept. A new site starts at "city"; choose less on its "Setup and settings" page. A site made before that became the starting point keeps what it had.
 
-When one of your own servers [passes a visitor's event on](../../docs/tracking.md#events-from-your-server), goodwill sees your server's connection, not the visitor's. The server must pass the location on too, as described in [Passing on where the visitor is](../../docs/tracking.md#passing-on-where-the-visitor-is); otherwise the event is stored without one.
+Cloudflare also says which timezone and network operator a request comes from, which HTTP and TLS version it used, and which data centre took it. These are stored with every event from a browser that reaches goodwill directly, and **there is no setting that switches them off**: see [Network and connection details](../../docs/privacy.md#network-and-connection-details).
+
+When one of your own servers [passes a visitor's event on](../../docs/tracking.md#events-from-your-server), goodwill sees your server's connection, not the visitor's. The server must pass the location on too, as described in [Passing on where the visitor is](../../docs/tracking.md#passing-on-where-the-visitor-is); otherwise the event is stored without one. The same goes for the [network and connection](../../docs/tracking.md#passing-on-the-visitors-network-and-connection): for such an event goodwill keeps only what the server passes on.
 
 ### The salt and Cloudflare's database history
 
@@ -80,6 +99,7 @@ All settings are environment variables.
 | `GOODWILL_SECURE_COOKIES` | `on` when the public URL is HTTPS | Send the sign-in cookie over HTTPS only |
 | `GOODWILL_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`, `_NAME` | | A sign-in service (below) |
 | `GOODWILL_COUNTRY_HEADER`, `_REGION_HEADER`, `_CITY_HEADER` | | Headers in which a trusted proxy says where the visitor is |
+| `GOODWILL_TIMEZONE_HEADER`, `_ASN_HEADER`, `_NETWORK_HEADER`, `_PROTOCOL_HEADER`, `_TLS_HEADER`, `_COLO_HEADER` | | Headers in which a trusted proxy gives the visitor's timezone, the number and name of their network operator, the HTTP and TLS version, and its data centre. Each is optional and independent |
 | `GOODWILL_GEO_PATH` | | A location database in MaxMind's `.mmdb` format |
 | `GOODWILL_GEO_ATTRIBUTION`, `GOODWILL_GEO_ATTRIBUTION_URL` | | Credit shown beside location data from that database |
 
@@ -91,7 +111,13 @@ For each event, goodwill uses the first of these that applies:
 2. what a trusted proxy says in the headers named above, for an event from whoever is connected;
 3. a look-up of the address in the database at `GOODWILL_GEO_PATH`, if you set one.
 
-With none of them, events are stored without a location. The database file is not included: download one whose licence suits you, and set the attribution it asks for.
+With none of them, events are stored without a location. The database file is not included: download one whose licence suits you, and set the attribution it asks for. A new site keeps the city where one is known; choose less on its "Setup and settings" page.
+
+The visitor's network and connection are never looked up. They are stored when a trusted sender supplies them, or, for an event from whoever is connected, when a trusted proxy gives them in the headers named above. Values are checked [as a sender's are](../../docs/tracking.md#passing-on-the-visitors-network-and-connection), and one that does not fit is left out. There is no setting that switches them off other than not naming the headers: see [Network and connection details](../../docs/privacy.md#network-and-connection-details).
+
+### Upgrading on your own server
+
+Stop the program, replace the files, and start it. At every start it applies `schema.sql` and adds any column the database lacks, so there is nothing to run by hand; it says in its log what it added.
 
 ### Backups
 
@@ -121,6 +147,8 @@ A session ends after an hour without use: after 24 hours at most with a sign-in 
 | Signing in | Username and password | Sign-in service, username and password, emergency secret |
 | Dashboard address | Its own listener | The same address as the public endpoints |
 | Location | Built-in country database | Cloudflare's own knowledge, a proxy's headers, or a database you supply; never a database on Cloudflare |
+| Network operator, timezone and connection details | Not kept | Kept with each event when the host or a trusted sender provides them |
+| Location kept by a new site | Country | City |
 | Password storage | Argon2id | PBKDF2-SHA256 with 100,000 rounds, the most a Worker may do: choose long passwords |
 | Open visits | In memory | In the database, so that any copy of the program can continue them |
 | Crawler list | `zgo.at/isbot` | The `isbot` package: the two lists differ slightly at the edges |

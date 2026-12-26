@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { createApp } from "./app.ts";
 import { identityOf } from "./core/identity.ts";
-import { suppliedLocation } from "./core/enrich.ts";
+import { suppliedLocation, suppliedNetwork } from "./core/enrich.ts";
 import { contains, formatAddr, parseAddr, parsePrefixes } from "./core/net.ts";
 import { sitesOf } from "./core/sites.ts";
 import { openDb } from "./core/sqlite.ts";
@@ -83,6 +83,12 @@ export async function start() {
   const proxies = parsePrefixes((setting("TRUSTED_PROXIES") ?? "").split(","));
   const ipHeader = (setting("CLIENT_IP_HEADER") ?? "X-Forwarded-For").toLowerCase();
   const placeHeaders = { country: setting("COUNTRY_HEADER"), region: setting("REGION_HEADER"), city: setting("CITY_HEADER") };
+  // The same for what a proxy knows about the visitor's connection. Each is optional and stands alone.
+  const netHeaders = {
+    timezone: setting("TIMEZONE_HEADER"), asn: setting("ASN_HEADER"), network: setting("NETWORK_HEADER"),
+    protocol: setting("PROTOCOL_HEADER"), tls: setting("TLS_HEADER"), colo: setting("COLO_HEADER"),
+  };
+  const anyNetHeader = Object.values(netHeaders).some((h) => h);
   const geoPath = setting("GEO_PATH");
   const lookup = geoPath ? await locationDb(geoPath) : undefined;
   const credit = setting("GEO_ATTRIBUTION");
@@ -112,7 +118,14 @@ export async function start() {
         if (a && !contains(proxies, a)) { address = formatAddr(a); break; }
       }
       const said = (h?: string) => (h ? req.headers.get(h) ?? "" : "");
-      return { address, location: placeHeaders.country ? suppliedLocation(said(placeHeaders.country), said(placeHeaders.region), said(placeHeaders.city)) : null };
+      return {
+        address,
+        location: placeHeaders.country ? suppliedLocation(said(placeHeaders.country), said(placeHeaders.region), said(placeHeaders.city)) : null,
+        network: anyNetHeader ? suppliedNetwork({
+          timezone: said(netHeaders.timezone), asn: said(netHeaders.asn), network: said(netHeaders.network),
+          protocol: said(netHeaders.protocol), tls: said(netHeaders.tls), colo: said(netHeaders.colo),
+        }) : null,
+      };
     },
     allowEvent: limiter(Number(setting("EVENTS_PER_MINUTE") ?? 600)),
     allowSignIn: limiter(10),

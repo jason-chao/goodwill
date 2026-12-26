@@ -2,7 +2,7 @@
 // knowledge of where a visitor is in place of a location database.
 import { createApp } from "./app.ts";
 import { identityOf } from "./core/identity.ts";
-import { suppliedLocation } from "./core/enrich.ts";
+import { suppliedLocation, suppliedNetwork } from "./core/enrich.ts";
 import { sitesOf } from "./core/sites.ts";
 import { buildSummaries } from "./dashboard/summary.ts";
 import type { Db, Host, Param } from "./core/types.ts";
@@ -43,8 +43,14 @@ function hostFor(env: Env, req: Request): Host {
     },
     caller(r) {
       // Cloudflare tells the Worker where each request comes from; nothing is looked up here.
-      const cf = (r as Request & { cf?: { country?: string; regionCode?: string; city?: string } }).cf;
-      return { address: r.headers.get("cf-connecting-ip") ?? "", location: cf ? suppliedLocation(cf.country ?? "", cf.regionCode ?? "", cf.city ?? "") : null };
+      const cf = (r as Request & { cf?: Record<string, unknown> }).cf;
+      const text = (v: unknown) => (typeof v === "string" ? v : "");
+      return {
+        address: r.headers.get("cf-connecting-ip") ?? "",
+        location: cf ? suppliedLocation(text(cf.country), text(cf.regionCode), text(cf.city)) : null,
+        // The connection as well: its timezone, whose network it is, how it speaks, and which data centre took it.
+        network: cf ? suppliedNetwork({ timezone: cf.timezone, asn: cf.asn, network: cf.asOrganization, protocol: cf.httpProtocol, tls: cf.tlsVersion, colo: cf.colo }) : null,
+      };
     },
     // The limits themselves (how many, in how long) are set where the bindings are declared.
     async allowEvent(address) { return env.EVENTS_LIMIT ? (await env.EVENTS_LIMIT.limit({ key: address })).success : true; },

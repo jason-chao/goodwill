@@ -41,6 +41,13 @@ export const dimensions: Readonly<Record<string, Dimension>> = {
   screen: { col: "screen", cond: "e.kind in (1, 2)" },
   lang: { col: "lang", cond: "e.kind in (1, 2)" },
   tag: { col: "tag", cond: "e.kind in (1, 2) and e.tag is not null" },
+  // What the host or a trusted sender said about the visitor's connection. Events from before these were
+  // kept have nothing here, and are left out rather than listed as unknown.
+  timezone: { col: "tz", cond: "e.kind in (1, 2) and e.tz is not null" },
+  network: { col: "network", cond: "e.kind in (1, 2) and e.network is not null" },
+  http: { col: "http", cond: "e.kind in (1, 2) and e.http is not null" },
+  tls: { col: "tls", cond: "e.kind in (1, 2) and e.tls is not null" },
+  colo: { col: "colo", cond: "e.kind in (1, 2) and e.colo is not null" },
 };
 
 /** Whether name can be used in a filter or breakdown. "entry" is a breakdown only. */
@@ -267,7 +274,7 @@ export async function eventProps(db: Db, q: Query, event: string, valuesPerKey: 
 }
 
 /** One line of the realtime feed. */
-export interface Recent { ts: number; kind: number; name: string; path: string; country: string; browser: string; refHost: string }
+export interface Recent { ts: number; kind: number; name: string; path: string; country: string; browser: string; refHost: string; network?: string }
 
 /** The last few minutes of activity. */
 export interface Realtime {
@@ -278,15 +285,15 @@ export interface Realtime {
   recent: Recent[];
 }
 
-/** Reads the half hour before now. */
-export async function realtime(db: Db, siteId: number, now: number): Promise<Realtime> {
+/** Reads the half hour before now. The network operator's name comes with each event only when asked for. */
+export async function realtime(db: Db, siteId: number, now: number, withNetwork = false): Promise<Realtime> {
   const [active, minutes, recent] = await Promise.all([
     db.first<{ n: number }>(`select count(distinct visitor) as n from events
 		where site_id = ? and ts >= ? and kind in (1, 2)`, [siteId, now - 300]),
     db.all<{ minute: number; n: number }>(`select ts / 60 as minute, count(*) as n from events
 		where site_id = ? and ts >= ? and kind in (1, 2) group by 1`, [siteId, now - 1800]),
     db.all<Recent>(`select ts, kind, coalesce(name, '') as name, coalesce(path, '') as path, coalesce(country, '') as country,
-			coalesce(browser, '') as browser, coalesce(ref_host, '') as refHost
+			coalesce(browser, '') as browser, coalesce(ref_host, '') as refHost${withNetwork ? ", coalesce(network, '') as network" : ""}
 		from events where site_id = ? and ts >= ? and kind in (1, 2) order by ts desc, id desc limit 25`, [siteId, now - 1800]),
   ]);
   return { active: active?.n ?? 0, minutes: new Map(minutes.map((r) => [r.minute, r.n])), recent };

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { contains, formatAddr, maskAddr, parseAddr, parsePrefixes } from "../src/core/net.ts";
 import { addDays, dayKey, local, validTimezone, zoned } from "../src/core/time.ts";
 import { BEFORE_SALT, identityOf, newSeen, period, VISIT_TIMEOUT } from "../src/core/identity.ts";
@@ -7,7 +7,10 @@ import { checkPassword, hashPassword } from "../src/core/access.ts";
 import { openDb } from "../src/core/sqlite.ts";
 import { bytes, KIND } from "../src/core/types.ts";
 import { VERSION } from "../src/version.ts";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import Database from "better-sqlite3";
 
 const at = (tz: string, s: string) => { const [d, t] = s.split(" "), [y, m, day] = d!.split("-").map(Number), [h, min] = t!.split(":").map(Number); return zoned(y!, m!, day!, h!, tz) + min! * 60; };
 
@@ -194,6 +197,71 @@ describe("sites and keys", () => {
     expect(await checkPassword(h, "correct horse batterx")).toBe(false);
     expect(await checkPassword("$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA", "anything")).toBe(false);
     expect(await checkPassword("", "")).toBe(false);
+  });
+});
+
+describe("an older database", () => {
+  // The events table as it was before visitors' network details were kept.
+  const OLD = `create table events (id integer primary key, site_id integer not null, ts integer not null, local_day integer not null,
+    local_hour integer not null, kind integer not null, name text, visitor blob not null, visit blob not null, host text, path text, title text,
+    ref_host text, ref_path text, channel text, utm_source text, utm_medium text, utm_campaign text, utm_content text, utm_term text,
+    browser text, os text, device text, screen text, lang text, country text, region text, city text, tag text, distinct_id text,
+    lcp real, inp real, cls real, fcp real, ttfb real, props text);
+    create index events_site_ts on events (site_id, ts);`;
+  const LATE = ["tz", "asn", "network", "http", "tls", "colo"];
+  const columns = (d: Database.Database) => (d.prepare("pragma table_info(events)").all() as { name: string; type: string }[]);
+
+  it("gains the newer columns when it is opened, and keeps its data", () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "goodwill-old-")), "goodwill.db");
+    const old = new Database(file);
+    old.exec(OLD);
+    for (let i = 1; i <= 3; i++) old.prepare("insert into events (site_id, ts, local_day, local_hour, kind, visitor, visit, path, country, props) values (1, ?, 20260615, 13, 1, ?, ?, ?, 'GB', ?)").run(1000 + i, Buffer.from("v" + i), Buffer.from("s" + i), "/p" + i, '{"n":1}');
+    const before = old.prepare("select * from events order by id").all();
+    expect(columns(old).map((c) => c.name)).not.toContain("network");
+    old.close();
+
+    const said = vi.spyOn(console, "log").mockImplementation(() => {});
+    const db = openDb(file);
+    expect(said.mock.calls.flat().join(" ")).toContain("added events.tz, events.asn, events.network, events.http, events.tls, events.colo");
+    expect(columns(db.raw).slice(-6)).toEqual([["tz", "TEXT"], ["asn", "INTEGER"], ["network", "TEXT"], ["http", "TEXT"], ["tls", "TEXT"], ["colo", "TEXT"]].map(([name, type]) => ({ name, type })).map((c) => expect.objectContaining(c)));
+    const after = db.raw.prepare("select * from events order by id").all() as Record<string, unknown>[];
+    expect(after.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !LATE.includes(k))))).toEqual(before);
+    for (const r of after) for (const c of LATE) expect(r[c]).toBeNull();
+    db.raw.prepare("insert into events (site_id, ts, local_day, local_hour, kind, visitor, visit, network, asn) values (1, 2000, 20260615, 13, 1, 'v', 's', 'Example Mobile', 64496)").run();
+    db.close();
+
+    // Opening it again changes nothing and says nothing.
+    said.mockClear();
+    const again = openDb(file);
+    expect(said).not.toHaveBeenCalled();
+    expect(columns(again.raw)).toHaveLength(42);
+    expect(again.raw.prepare("select count(*) as n from events").get()).toEqual({ n: 4 });
+    again.close();
+    vi.restoreAllMocks();
+  });
+
+  it("ends up with the same columns as a new one, and as the migration file gives", () => {
+    const fresh = openDb(":memory:"), byFile = new Database(":memory:");
+    byFile.exec(OLD);
+    byFile.exec(readFileSync(new URL("../migrations/0002-visitor-network.sql", import.meta.url), "utf8"));
+    const shape = (d: Database.Database) => columns(d).map((c) => `${c.name} ${c.type.toLowerCase()}`);
+    expect(shape(byFile)).toEqual(shape(fresh.raw));
+    // The file is not safe to run twice, and says so; nothing is changed by the second run.
+    expect(() => byFile.exec(readFileSync(new URL("../migrations/0002-visitor-network.sql", import.meta.url), "utf8"))).toThrow(/duplicate column name: tz/);
+    expect(shape(byFile)).toEqual(shape(fresh.raw));
+    fresh.close(); byFile.close();
+  });
+
+  it("goes on keeping the location its sites kept, while a new site starts at city", async () => {
+    const db = openDb(":memory:"), sites = sitesOf(db, () => 1000);
+    const made = await sites.create({ name: "New", timezone: "UTC" });
+    expect(made.settings.collect.location).toBe("city");
+    expect((await sites.byId(made.id))!.settings.collect.location).toBe("city");
+    // A site saved before the change says what it keeps, and goes on keeping that.
+    await db.run("update sites set settings = ? where id = ?", [JSON.stringify({ collect: { location: "country" } }), made.id]);
+    const older = sitesOf(db, () => 1000);
+    expect((await older.byId(made.id))!.settings.collect.location).toBe("country");
+    db.close();
   });
 });
 

@@ -1,6 +1,8 @@
 -- The whole database. Every statement can be run again safely, so this file is
 -- both the first set-up and the upgrade: on Cloudflare run it with
 -- "wrangler d1 execute"; on your own server it is applied at every start.
+-- A column added to a table that already exists needs more than this file:
+-- see migrations/README.md.
 --
 -- The first seven tables are the same as in the Go edition.
 
@@ -61,7 +63,15 @@ create table if not exists events (
     cls          real,
     fcp          real,
     ttfb         real,
-    props        text
+    props        text,
+    -- Added later than the rest. A database made before them gains them from
+    -- migrations/0002-visitor-network.sql (on your own server, by itself at the next start).
+    tz           text,
+    asn          integer,
+    network      text,
+    http         text,
+    tls          text,
+    colo         text
 );
 create index if not exists events_site_ts on events (site_id, ts);
 

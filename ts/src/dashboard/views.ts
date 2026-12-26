@@ -119,10 +119,10 @@ export function props(name: string, list: Prop[]): Markup {
   }
   return html`<h2>Event properties</h2>
 <p class="sub">Sent with “${name}”. Choose “Properties” beside an event to change this.</p>
-${list.length > 0 ? list.map((p) => html`<h3>${p.key} <span class="sub">${p.numeric ? "a number, " : ""}in ${formatInt(p.count)} ${p.count === 1 ? "event" : "events"}</span></h3>
+${list.length > 0 ? html`<div class="propgrid">${list.map((p) => html`<div><h3>${p.key} <span class="sub">${p.numeric ? "a number, " : ""}in ${formatInt(p.count)} ${p.count === 1 ? "event" : "events"}</span></h3>
 ${p.numeric ? html`<div class="amount"><div><b class="num">${formatFloat(p.sum)}</b><span>Total</span></div><div><b class="num">${formatFloat(p.avg)}</b><span>Average</span></div><div><b class="num">${formatFloat(p.min)}</b><span>Lowest</span></div><div><b class="num">${formatFloat(p.max)}</b><span>Highest</span></div></div>`
   : html`<div class="colhead"><span>Value</span><span>Visitors</span><span>Events</span></div>
-<ul class="rows">${p.values.map((v) => html`<li><div class="row"><span class="lab">${v.value}</span><span class="n">${formatInt(v.visitors)}</span><span class="n second">${formatInt(v.count)}</span><span class="bar" style="${width(p.values[0]!.visitors > 0 ? (v.visitors / Math.max(...p.values.map((x) => x.visitors))) * 100 : 0)}"></span></div></li>`)}</ul>`}`)
+<ul class="rows">${p.values.map((v) => html`<li><div class="row"><span class="lab">${v.value}</span><span class="n">${formatInt(v.visitors)}</span><span class="n second">${formatInt(v.count)}</span><span class="bar" style="${width(p.values[0]!.visitors > 0 ? (v.visitors / Math.max(...p.values.map((x) => x.visitors))) * 100 : 0)}"></span></div></li>`)}</ul>`}</div>`)}</div>`
   : html`<div class="nodata"><p class="empty">This event was sent without properties in this period.</p></div>`}
 `;
 }
@@ -273,8 +273,8 @@ const rtTable = (v: RealtimeView, oob: boolean) => html`<div class="tablewrap" i
 </div>`;
 const rtActivity = (v: RealtimeView, oob: boolean) => html`<div id="rt-act"${oob ? raw(' hx-swap-oob="true"') : ""}>
 ${v.recent.length > 0 ? html`<ul class="act">
-  <li class="hd"><span>Time</span><span>What</span><span>Page</span><span>Country</span><span>Browser</span><span>Came from</span></li>
-  ${v.recent.map((r) => html`<li><span class="num">${r.time}</span><span>${r.what}</span><span>${r.path}</span><span class="d">${r.country}</span><span class="d">${r.browser}</span><span class="d">${r.referrer}</span></li>`)}
+  <li class="hd"><span>Time</span><span>What</span><span>Page</span><span>Country</span><span>Browser</span><span>Came from</span><span>Network</span></li>
+  ${v.recent.map((r) => html`<li><span class="num">${r.time}</span><span>${r.what}</span><span>${r.path}</span><span class="d">${r.country}</span><span class="d">${r.browser}</span><span class="d">${r.referrer}</span><span class="d">${r.network}</span></li>`)}
 </ul>
 ${creditLine(v.credit)}` : html`<div class="nodata"><p class="empty">Nothing in the last 30 minutes.</p></div>`}
 </div>`;

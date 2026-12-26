@@ -3,7 +3,7 @@ import { bytes, type Db, type Settings, type Site } from "./types.ts";
 import { validTimezone } from "./time.ts";
 
 export const defaultSettings = (): Settings => ({
-  collect: { referrer: true, user_agent: true, screen: true, language: true, utm: true, props: true, identify: false, performance: true, location: "country" },
+  collect: { referrer: true, user_agent: true, screen: true, language: true, utm: true, props: true, identify: false, performance: true, location: "city" },
   ip_mode: "full", ignore_ips: [], trusted_sources: [], keep_query: [],
 });
 

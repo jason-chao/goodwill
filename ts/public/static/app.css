@@ -119,6 +119,10 @@ tbody tr{border-top:1px solid var(--line)}
 .panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 40px;margin-top:30px}
 @media (min-width:1200px){.panels{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .panel{min-width:0}
+/* Event properties take a row of their own, each property beside the next. */
+#p-props{grid-column:1/-1}
+.propgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:0 40px}
+.propgrid>div{min-width:0}
 .panel .pivot{gap:16px;margin-top:2px}
 .panel .pivot>*{font-size:14px}
 @media (min-width:700px){.panel .pivot{flex-wrap:wrap;row-gap:0;overflow:visible}}
@@ -168,10 +172,12 @@ tbody tr{border-top:1px solid var(--line)}
 .minute .bars{height:120px;border-bottom:2px solid var(--ink);margin-top:10px;--c:var(--ink)}
 .minute .axis{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);margin-top:4px}
 .act{list-style:none;margin:8px 0 0;padding:0;border-top:2px solid var(--ink)}
-.act li{display:grid;grid-template-columns:52px 1.1fr 1.6fr 1fr .7fr 1.3fr;gap:12px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.act li{display:grid;grid-template-columns:52px 1.1fr 1.6fr 1fr .7fr 1.3fr 1.5fr;gap:12px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
 .act li>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .act .hd{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
 .act .d{color:var(--dim)}
+/* The network is shown where there is room for a seventh column. */
+@media (max-width:1099px){.act li{grid-template-columns:52px 1.1fr 1.6fr 1fr .7fr 1.3fr}.act li>:nth-child(7){display:none}}
 
 /* sites */
 .sitelist{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}

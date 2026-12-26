@@ -90,6 +90,44 @@ From anyone else, these fields are ignored and the event is attributed to whoeve
 
 A server that sits behind a network or host which already tells it where each visitor is can pass that on, as `country` (two letters, such as `GB`), and optionally `region` (such as `ENG` or `GB-ENG`) and `city`. goodwill then uses what it was given, and looks nothing up for that event. Only a trusted sender is believed, and the site's location setting still decides how much is kept. A `region` or `city` without a usable `country` is ignored. These three fields are goodwill's own: an Umami server ignores them.
 
+### Passing on the visitor's network and connection
+
+The same server can pass on more of what its network or host knows about the visitor's connection. These six fields are also goodwill's own. **They are kept by the TypeScript edition; the Go edition ignores them until it follows.**
+
+| Field | What it is | Accepted | Example |
+|---|---|---|---|
+| `timezone` | The visitor's timezone, as an IANA name | 1 to 64 characters from letters, digits, `_`, `+`, `-` and `/`, starting with a letter and without `..`. Stored as given; not checked against a list of zones | `Europe/London` |
+| `asn` | The number of the network the visitor connects through | A whole number from 1 to 4294967295, as a number or as digits in a string | `64496` |
+| `network` | The name of that network's operator | Text. Control characters are removed, runs of spaces become one space, and it is cut to 100 characters. Dropped if nothing is left, or if it starts with `=`, `+`, `-` or `@` | `Example Broadband Ltd` |
+| `protocol` | The HTTP version the visitor's browser spoke | `HTTP/` and a version: `HTTP/1.1`, `HTTP/2`, `HTTP/3` | `HTTP/3` |
+| `tls` | The TLS version of the visitor's connection | `TLSv1`, `TLSv1.1`, `TLSv1.2` or `TLSv1.3` | `TLSv1.3` |
+| `colo` | The data centre of your host that took the visitor's request | Three letters; stored in capitals | `LHR` |
+
+```json
+{
+  "type": "event",
+  "payload": {
+    "website": "00000000-0000-0000-0000-000000000000",
+    "hostname": "example.com",
+    "url": "/pricing",
+    "ip": "203.0.113.9",
+    "userAgent": "Mozilla/5.0 ...",
+    "country": "GB", "region": "ENG", "city": "Leeds",
+    "timezone": "Europe/London",
+    "asn": 64496,
+    "network": "Example Broadband Ltd",
+    "protocol": "HTTP/3",
+    "tls": "TLSv1.3",
+    "colo": "LHR"
+  }
+}
+```
+
+- **Only a trusted sender is believed.** From anyone else the six fields are ignored, as `country` is; the event itself is accepted as usual.
+- **Each field stands alone.** One that is missing, of the wrong type or not in the form above is left out. It never affects the other fields, and never causes the event to be refused.
+- **Send what describes the visitor's connection to you**, not your server's connection to goodwill. When an event carries an `ip`, goodwill takes nothing of this kind from its own host for that event: whatever you leave out stays empty.
+- **There is no setting that switches these off.** They are kept whenever they are provided, whatever the site's location setting says. To keep them out, do not send them. See [what this means for privacy](privacy.md#network-and-connection-details).
+
 A trusted sender can also post up to 500 events at once to `/api/batch`, as a JSON array of the same `{type, payload}` objects.
 
 A `timestamp` cannot be older than the start of the current [salt interval](privacy.md#how-visitors-are-counted) (the start of today, by default): the salt needed to count the visitor consistently no longer exists.

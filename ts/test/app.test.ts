@@ -206,7 +206,8 @@ describe("settings", () => {
       "every page of shop.example.com", `&lt;script defer src=&quot;${SITE}/script.js&quot; data-website-id=&quot;${site.publicId}&quot;&gt;&lt;/script&gt;`,
       'data-copy="snippet" hidden>Copy</button>', "No events have arrived yet.", '<a class="btn ghost small" href="/sites/1/setup">Check again</a>',
       'umami.track("signup", { plan: "free" })', `<span class="mono" id="website-id">${site.publicId}</span>`,
-      '<form id="site-form" method="post" action="/sites/1/setup#saved">', 'name="recognise" value="day" checked', 'name="location" value="country" checked', 'name="ip_mode" value="full" checked',
+      '<form id="site-form" method="post" action="/sites/1/setup#saved">', 'name="recognise" value="day" checked', 'name="location" value="city" checked',
+      "Always kept as well, when your proxy or a trusted sender provides them: the visitor’s timezone, the name and number of their network operator, the HTTP and TLS version, and the data centre that took the request.", 'name="ip_mode" value="full" checked',
       "None issued.", '<button class="btn ghost" type="submit">Issue a key</button>', '<button class="btn" type="submit" form="site-form">Save Shop</button>', '<a href="/sites/1">Back to its overview</a>',
       "<option selected>Europe/London</option>", "<option>UTC</option>", "<option>Asia/Hong_Kong</option>"]) expect(page, want).toContain(want);
     expect(page).not.toContain("Saved at");

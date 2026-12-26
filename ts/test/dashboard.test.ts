@@ -130,7 +130,7 @@ describe("dashboard pages", () => {
     has(page, "/&lt;script&gt;alert(1)&lt;/script&gt;");
     // The panels in their order, and the properties of the most common event fetched once the page is up.
     const order = [...page.matchAll(/<section class="panel" id="p-([a-z]+)"/g)].map((m) => m[1]);
-    expect(order).toEqual(["pages", "sources", "locations", "tech", "events", "props"]);
+    expect(order).toEqual(["pages", "sources", "locations", "tech", "network", "events", "props"]);
     has(page, '<a class="props" href="/sites/1?event=signup&amp;period=today#p-props" hx-get="/sites/1/event?name=signup&amp;period=today" hx-target="#p-props" hx-swap="innerHTML" aria-current="true">Properties<span class="sr"> of signup</span></a>',
       '<section class="panel" id="p-props" aria-label="Event properties" hx-get="/sites/1/event?name=signup&amp;period=today" hx-trigger="load" hx-swap="innerHTML">');
 
@@ -272,6 +272,60 @@ describe("dashboard pages", () => {
     expect(page).not.toContain("rt-pause");
   });
 
+  it("shows visitors' networks and connections: panels, tabs, filters and the latest activity", async () => {
+    const { db, body, part } = await setup();
+    const more = (visitor: string, network: string | null, rest: Record<string, string | number | null>) => insert(db, {
+      site_id: 1, ts: NOW - 120, local_day: 20260615, local_hour: 14, kind: 1, visitor, visit: visitor, path: "/", country: "GB", browser: "Firefox", network, ...rest });
+    await more("N1", "Example Broadband Ltd", { tz: "Europe/London", asn: 64496, http: "HTTP/3", tls: "TLSv1.3", colo: "LHR" });
+    await more("N2", "Example Broadband Ltd", { tz: "Europe/London", asn: 64496, http: "HTTP/2", tls: "TLSv1.3", colo: "LHR" });
+    await more("N3", "Example <b>Mobile</b> & Co", { tz: "Asia/Hong_Kong", asn: 64497, http: "HTTP/3", tls: "TLSv1.2", colo: "HKG" });
+
+    let page = await body("/sites/1?period=today");
+    // The network panel sits between technology and events, and lists operators first.
+    const network = page.slice(page.indexOf('id="p-network"'), page.indexOf('id="p-events"'));
+    has(network, "<h2>Network</h2>", '<div class="pivot" role="tablist" aria-label="Network">',
+      '<span>Network</span><span>Visitors</span>', "Example Broadband Ltd", "Example &lt;b&gt;Mobile&lt;/b&gt; &amp; Co",
+      'href="/sites/1?f=network%3AExample+Broadband+Ltd&amp;period=today"');
+    expect([...network.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((m) => m[1])).toEqual(["Operators", "HTTP", "TLS", "Data centres"]);
+    // Events from before these were kept are left out, not listed as unknown; the number is shown nowhere.
+    expect(network).not.toContain("Unknown");
+    expect(page).not.toContain("64496");
+    const locations = page.slice(page.indexOf('id="p-locations"'), page.indexOf('id="p-tech"'));
+    expect([...locations.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((m) => m[1])).toEqual(["Countries", "Regions", "Cities", "Timezones"]);
+
+    // Each of the others as its own tab.
+    has(await part("/sites/1/panel?dim=timezone&period=today"), "<span>Timezone</span><span>Visitors</span>", "Europe/London", "Asia/Hong_Kong", "f=timezone%3AEurope%2FLondon",
+      'aria-selected="true" tabindex="0" hx-get="/sites/1/panel?dim=timezone&amp;period=today"');
+    has(await part("/sites/1/panel?dim=http&period=today"), "<span>HTTP</span><span>Visitors</span>", "HTTP/3", "HTTP/2", "f=http%3AHTTP%2F3");
+    has(await part("/sites/1/panel?dim=tls&period=today"), "<span>TLS</span><span>Visitors</span>", "TLSv1.3", "TLSv1.2", "f=tls%3ATLSv1.3");
+    has(await part("/sites/1/panel?dim=colo&period=today"), "<span>Data centre</span><span>Visitors</span>", "LHR", "HKG", "f=colo%3ALHR");
+    for (const dim of ["timezone", "network", "http", "tls", "colo"]) expect(await part(`/sites/1/panel?dim=${dim}&period=today`), dim).not.toContain("Geo credit");
+    expect((await part("/sites/1/panel?dim=asn&period=today").catch(() => "refused"))).toBe("refused");
+
+    // As filters, with their names on the chips.
+    page = await body("/sites/1?period=today&f=network:Example+Broadband+Ltd&f=timezone:Europe/London&f=http:HTTP/3&f=tls:TLSv1.3&f=colo:LHR");
+    for (const chip of ["Network: Example Broadband Ltd", "Timezone: Europe/London", "HTTP: HTTP/3", "TLS: TLSv1.3", "Data centre: LHR"]) has(page, `<span class="chip"><span>${chip}</span>`);
+    const visitors = (text: string) => [...text.matchAll(/<span class="v num">([^<]*)<\/span>/g)][0]![1];
+    has(page, 'aria-label="Remove Example Broadband Ltd filter"');
+    expect(visitors(page)).toBe("1");
+    page = await body("/sites/1?period=today&f=network:Example+Broadband+Ltd");
+    expect(visitors(page)).toBe("2");
+    expect(page.slice(page.indexOf('id="p-network"'), page.indexOf('id="p-events"'))).not.toContain("Mobile");
+
+    // The latest activity names the network, and leaves the place empty where it is not known.
+    page = await body("/sites/1/realtime");
+    has(page, "<span>Browser</span><span>Came from</span><span>Network</span></li>",
+      '<span class="d">Firefox</span><span class="d">Direct</span><span class="d">Example Broadband Ltd</span></li>',
+      '<span class="d">Chrome</span><span class="d">google.com</span><span class="d"></span></li>');
+  });
+
+  it("gives the properties of an event a row of their own, side by side", async () => {
+    const { part } = await setup();
+    const page = await part("/sites/1/event?name=signup&period=today");
+    has(page, '<div class="propgrid"><div><h3>plan ', "</div><div><h3>seats ");
+    expect(page.match(/<div><h3>/g)).toHaveLength(2);
+  });
+
   it("waits for the first visit of a site that has had none", async () => {
     const { body, sites, db } = await setup();
     const fresh = await sites.create({ name: "Fresh", timezone: "UTC", domains: ["fresh.example.com"] });
@@ -286,7 +340,7 @@ describe("dashboard pages", () => {
     page = await body(`/sites/${fresh.id}?period=30d`);
     expect(page).not.toContain("Waiting for the first visit");
     has(page, 'class="tiles"', 'id="chart"');
-    expect(page.split("Nothing recorded in this period.")).toHaveLength(6);
+    expect(page.split("Nothing recorded in this period.")).toHaveLength(7);
     has(page, "Choose “Properties” beside an event to see what was sent with it.");
   });
 
