@@ -1,0 +1,34 @@
+{
+  "name": "goodwill",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Privacy-focused web analytics. This edition runs on Cloudflare Workers or on your own server.",
+  "license": "MIT",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "start": "tsx src/node.ts",
+    "check:bundle": "node scripts/check-bundle.mjs"
+  },
+  "dependencies": {
+    "hono": "^4.13.18",
+    "isbot": "^5.1.30",
+    "jose": "^6.3.1",
+    "oauth4webapi": "^3.8.9"
+  },
+  "optionalDependencies": {
+    "@hono/node-server": "^2.1.8",
+    "better-sqlite3": "^12.11.1",
+    "mmdb-lib": "^3.0.1",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260702.1",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.86.0"
+  }
+}

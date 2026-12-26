@@ -1,0 +1,122 @@
+-- The whole database. Every statement can be run again safely, so this file is
+-- both the first set-up and the upgrade: on Cloudflare run it with
+-- "wrangler d1 execute"; on your own server it is applied at every start.
+--
+-- The first seven tables are the same as in the Go edition.
+
+create table if not exists sites (
+    id              integer primary key,
+    public_id       text    not null unique,
+    name            text    not null,
+    domains         text    not null default '[]',
+    timezone        text    not null default 'UTC',
+    salt_interval   text    not null default 'day',
+    settings        text    not null default '{}',
+    ingest_key_hash blob,
+    created_at      integer not null
+);
+
+-- One row per site: the current salt only. The old one is overwritten.
+create table if not exists salts (
+    site_id    integer primary key references sites(id) on delete cascade,
+    salt       blob    not null,
+    interval   text    not null,
+    period     text    not null,
+    rotated_at integer not null
+);
+
+create table if not exists events (
+    id           integer primary key,
+    site_id      integer not null,
+    ts           integer not null,
+    local_day    integer not null,
+    local_hour   integer not null,
+    kind         integer not null,
+    name         text,
+    visitor      blob    not null,
+    visit        blob    not null,
+    host         text,
+    path         text,
+    title        text,
+    ref_host     text,
+    ref_path     text,
+    channel      text,
+    utm_source   text,
+    utm_medium   text,
+    utm_campaign text,
+    utm_content  text,
+    utm_term     text,
+    browser      text,
+    os           text,
+    device       text,
+    screen       text,
+    lang         text,
+    country      text,
+    region       text,
+    city         text,
+    tag          text,
+    distinct_id  text,
+    lcp          real,
+    inp          real,
+    cls          real,
+    fcp          real,
+    ttfb         real,
+    props        text
+);
+create index if not exists events_site_ts on events (site_id, ts);
+
+create table if not exists property_keys (
+    site_id   integer not null,
+    event     text    not null,
+    key       text    not null,
+    type      text    not null,
+    last_seen integer not null,
+    primary key (site_id, event, key)
+) without rowid;
+
+create table if not exists users (
+    id            integer primary key,
+    username      text    not null unique,
+    password_hash text    not null,
+    created_at    integer not null
+);
+
+create table if not exists auth_sessions (
+    token_hash blob    primary key,
+    user_id    integer not null references users(id) on delete cascade,
+    csrf       text    not null,
+    created_at integer not null,
+    expires_at integer not null
+) without rowid;
+
+create table if not exists kv (
+    key   text primary key,
+    value blob not null
+) without rowid;
+
+-- Tables only this edition uses.
+
+-- Visits that may still continue: which visit each recent visitor is in, and
+-- when they were last seen. Rows are removed once a visit has been idle for
+-- half an hour, and when the site's salt is replaced.
+create table if not exists visits (
+    site_id integer not null,
+    visitor blob    not null,
+    visit   blob    not null,
+    last_ts integer not null,
+    primary key (site_id, visitor)
+) without rowid;
+
+-- People signed in to the dashboard. id is a fingerprint of the cookie's
+-- random value, so a copy of this table cannot be used to sign in.
+create table if not exists sessions (
+    id     text    primary key,
+    sub    text    not null,
+    who    text    not null,
+    method text    not null,
+    csrf   text    not null,
+    began  integer not null,
+    seen   integer not null,
+    exp    integer not null
+) without rowid;
+create index if not exists sessions_sub on sessions (sub);

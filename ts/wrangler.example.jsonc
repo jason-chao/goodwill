@@ -1,0 +1,27 @@
+// Copy this file to wrangler.jsonc and fill in the database id. docs/install.md walks through it.
+{
+  "name": "goodwill",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-05-01",
+  // The tracker script and the dashboard's own files. Requests for anything else reach the program.
+  "assets": { "directory": "./public" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "goodwill", "database_id": "PUT-THE-ID-HERE" }
+  ],
+  // How many events, and how many sign-in attempts, one address may make in a minute.
+  // Any two numbers not used by another limit in your account will do as namespace ids.
+  "ratelimits": [
+    { "name": "EVENTS_LIMIT", "namespace_id": "4201", "simple": { "limit": 600, "period": 60 } },
+    { "name": "SIGNIN_LIMIT", "namespace_id": "4202", "simple": { "limit": 10, "period": 60 } }
+  ],
+  // Forgets visits that have ended and sessions that have run out.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": {
+    // The address people use, with no trailing slash.
+    "PUBLIC_URL": "https://stats.example.com"
+  }
+  // Secrets (set with "wrangler secret put NAME", never written here):
+  //   SECRET              any long random text; signs the short-lived sign-in cookie
+  //   ADMIN_SECRET        emergency access: sign in as "admin" with this as the password. Unset it when not needed.
+  //   OIDC_CLIENT_SECRET  when a sign-in service is used (with OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_NAME as vars)
+}

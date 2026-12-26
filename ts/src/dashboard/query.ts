@@ -1,0 +1,241 @@
+// Everything the dashboard reads from the events table. The SQL is the same as in the Go edition (both run on
+// SQLite), apart from the column names given to each result: this edition reads results by name.
+import type { Db, Param } from "../core/types.ts";
+
+/** Restricts a query to events where a dimension has a given value. */
+export interface Filter { dim: string; value: string }
+
+/** A site's events in the half-open time range [from, to), in unix seconds. */
+export interface Query { siteId: number; from: number; to: number; filters?: Filter[] }
+
+/** The filter value that matches rows where the dimension is missing. */
+export const NONE = "(none)";
+
+interface Dimension {
+  col: string;
+  /**
+   * Visit-level dimensions describe how a visit arrived or what happened in it. Filtering on one keeps every
+   * event of the matching visits, rather than only the single row that carries the value.
+   */
+  visitLevel?: boolean;
+  /** Limits which rows are listed when breaking down by this dimension. */
+  cond: string;
+}
+
+// Column names and conditions reach the SQL text from this table only, never from a request.
+const dimensions: Record<string, Dimension> = {
+  path: { col: "path", cond: "e.kind = 1" },
+  host: { col: "host", cond: "e.kind = 1" },
+  referrer: { col: "ref_host", visitLevel: true, cond: "e.kind = 1 and e.ref_host is not null" },
+  channel: { col: "channel", visitLevel: true, cond: "e.channel is not null" },
+  utm_source: { col: "utm_source", visitLevel: true, cond: "e.utm_source is not null" },
+  utm_medium: { col: "utm_medium", visitLevel: true, cond: "e.utm_medium is not null" },
+  utm_campaign: { col: "utm_campaign", visitLevel: true, cond: "e.utm_campaign is not null" },
+  event: { col: "name", visitLevel: true, cond: "e.kind = 2" },
+  country: { col: "country", cond: "e.kind in (1, 2)" },
+  region: { col: "region", cond: "e.kind in (1, 2) and e.region is not null" },
+  city: { col: "city", cond: "e.kind in (1, 2) and e.city is not null" },
+  browser: { col: "browser", cond: "e.kind in (1, 2)" },
+  os: { col: "os", cond: "e.kind in (1, 2)" },
+  device: { col: "device", cond: "e.kind in (1, 2)" },
+  screen: { col: "screen", cond: "e.kind in (1, 2)" },
+  lang: { col: "lang", cond: "e.kind in (1, 2)" },
+  tag: { col: "tag", cond: "e.kind in (1, 2) and e.tag is not null" },
+};
+
+/** Whether name can be used in a filter or breakdown. "entry" is a breakdown only. */
+export const validDimension = (name: string): boolean => Object.hasOwn(dimensions, name);
+
+/** The condition shared by every dashboard query. All column references use the alias e. */
+function where(q: Query): { sql: string; params: Param[] } {
+  let sql = "e.site_id = ? and e.ts >= ? and e.ts < ?";
+  const params: Param[] = [q.siteId, q.from, q.to];
+  for (const f of q.filters ?? []) {
+    if (!validDimension(f.dim)) continue;
+    const d = dimensions[f.dim]!;
+    if (d.visitLevel) {
+      sql += " and e.visit in (select s.visit from events s where s.site_id = ? and s.ts >= ? and s.ts < ? and ";
+      params.push(q.siteId, q.from, q.to);
+      if (f.dim === "event") sql += "s.kind = 2 and ";
+      if (f.value === NONE) sql += `s.${d.col} is null)`;
+      else { sql += `s.${d.col} = ?)`; params.push(f.value); }
+      continue;
+    }
+    if (f.value === NONE) sql += ` and e.${d.col} is null`;
+    else { sql += ` and e.${d.col} = ?`; params.push(f.value); }
+  }
+  return { sql, params };
+}
+
+/** The headline numbers for a period. */
+export interface Stats {
+  views: number; visitors: number; visits: number; bounces: number;
+  /** Total seconds across all visits. */
+  duration: number;
+}
+
+/** The share of visits with a single event, 0 to 1. */
+export const bounceRate = (s: Stats): number => (s.visits === 0 ? 0 : s.bounces / s.visits);
+/** The mean visit length in seconds. */
+export const avgDuration = (s: Stats): number => (s.visits === 0 ? 0 : s.duration / s.visits);
+
+/** Headline numbers. Page speed and identify records are not counted as activity. */
+export async function stats(db: Db, q: Query): Promise<Stats> {
+  const w = where(q);
+  const [a, b] = await Promise.all([
+    db.first<{ views: number; visitors: number }>(`select coalesce(sum(e.kind = 1), 0) as views, count(distinct e.visitor) as visitors
+		from events e where ${w.sql} and e.kind in (1, 2)`, w.params),
+    db.first<{ visits: number; bounces: number; duration: number }>(`select count(*) as visits, coalesce(sum(n = 1), 0) as bounces, coalesce(sum(dur), 0) as duration from (
+			select count(*) n, max(e.ts) - min(e.ts) dur
+			from events e where ${w.sql} and e.kind in (1, 2) group by e.visit)`, w.params),
+  ]);
+  return { views: a?.views ?? 0, visitors: a?.visitors ?? 0, visits: b?.visits ?? 0, bounces: b?.bounces ?? 0, duration: b?.duration ?? 0 };
+}
+
+/** One bucket of a time series. */
+export interface Point {
+  /** yyyymmdd */
+  day: number;
+  /** 0-23, or -1 for daily buckets. */
+  hour: number;
+  views: number; visitors: number;
+}
+
+/** Views and visitors per day, or per hour when hourly is set. Buckets without events are absent; the caller fills the gaps. */
+export function series(db: Db, q: Query, hourly: boolean): Promise<Point[]> {
+  const w = where(q);
+  const hourCol = hourly ? "e.local_hour" : "-1";
+  const group = hourly ? "e.local_day, e.local_hour" : "e.local_day";
+  return db.all<Point>(`select e.local_day as day, ${hourCol} as hour, coalesce(sum(e.kind = 1), 0) as views, count(distinct e.visitor) as visitors
+		from events e where ${w.sql} and e.kind in (1, 2) group by ${group} order by 1, 2`, w.params);
+}
+
+/** One line of a breakdown. */
+export interface Row {
+  value: string; visitors: number;
+  /** Page views, or events for the event breakdown. */
+  count: number;
+}
+
+/** The top values of a dimension by visitors. The dimension "entry" lists the first page of each visit. */
+export async function breakdown(db: Db, q: Query, dim: string, limit: number): Promise<Row[]> {
+  const w = where(q);
+  let sql: string;
+  if (dim === "entry") {
+    // With a bare column next to min(), SQLite takes it from the row holding the minimum, i.e. the first
+    // page view of the visit.
+    sql = `select coalesce(path, '') as value, count(distinct visitor) as visitors, count(*) as count from (
+				select e.visit, e.visitor, e.path, min(e.id) from events e
+				where ${w.sql} and e.kind = 1 group by e.visit)
+			group by 1 order by 2 desc, 3 desc, 1 limit ?`;
+  } else {
+    if (!validDimension(dim)) throw new Error(`unknown dimension ${JSON.stringify(dim)}`);
+    const d = dimensions[dim]!;
+    sql = `select coalesce(e.${d.col}, '') as value, count(distinct e.visitor) as visitors, count(*) as count
+			from events e where ${w.sql} and ${d.cond}
+			group by 1 order by 2 desc, 3 desc, 1 limit ?`;
+  }
+  return db.all<Row>(sql, [...w.params, limit]);
+}
+
+/** One observed value of an event property. */
+export interface PropValue { value: string; count: number; visitors: number }
+
+/** One property of a custom event, summarised. */
+export interface Prop {
+  key: string; count: number;
+  /** Every value seen in the period was a number. */
+  numeric: boolean;
+  sum: number; avg: number; min: number; max: number;
+  values: PropValue[];
+}
+
+// Text is ordered here as SQLite and the Go edition order it: by its bytes as UTF-8, which is the order of
+// its code points. JavaScript's own comparison differs for characters outside the basic plane.
+function compareText(a: string, b: string): number {
+  const x = Array.from(a), y = Array.from(b);
+  for (let i = 0; i < x.length && i < y.length; i++) {
+    const d = x[i]!.codePointAt(0)! - y[i]!.codePointAt(0)!;
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
+}
+
+/**
+ * The properties sent with the named custom event: the most common values of each key and, for numbers,
+ * their totals.
+ */
+export async function eventProps(db: Db, q: Query, event: string, valuesPerKey: number): Promise<Prop[]> {
+  const w = where(q);
+  const params = [...w.params, event];
+  const numeric = "je.type in ('integer', 'real')";
+  const [keys, values] = await Promise.all([
+    db.all<{ key: string | number; count: number; numeric_n: number; sum: number; min: number; max: number }>(`select je.key as key, count(*) as count, coalesce(sum(${numeric}), 0) as numeric_n,
+			coalesce(sum(case when ${numeric} then je.value end), 0) as sum,
+			coalesce(min(case when ${numeric} then je.value end), 0) as min,
+			coalesce(max(case when ${numeric} then je.value end), 0) as max
+		from events e, json_each(e.props) je
+		where ${w.sql} and e.kind = 2 and e.name = ? and e.props is not null
+		group by je.key order by 2 desc, 1`, params),
+    db.all<{ key: string | number; value: string | null; count: number; visitors: number }>(`select je.key as key, case je.type when 'true' then 'true' when 'false' then 'false'
+				else cast(je.value as text) end as value, count(*) as count, count(distinct e.visitor) as visitors
+		from events e, json_each(e.props) je
+		where ${w.sql} and e.kind = 2 and e.name = ? and e.props is not null
+		group by 1, 2`, params),
+  ]);
+  const props: Prop[] = [];
+  const index = new Map<string, Prop>();
+  for (const r of keys) {
+    const p: Prop = { key: String(r.key), count: r.count, numeric: false, sum: r.sum, avg: 0, min: r.min, max: r.max, values: [] };
+    if (r.numeric_n > 0) {
+      p.numeric = r.numeric_n === r.count;
+      p.avg = r.sum / r.numeric_n;
+    }
+    index.set(p.key, p);
+    props.push(p);
+  }
+  for (const r of values) index.get(String(r.key))?.values.push({ value: r.value ?? "", count: r.count, visitors: r.visitors });
+  for (const p of props) {
+    p.values.sort((a, b) => b.count - a.count || compareText(a.value, b.value));
+    if (p.values.length > valuesPerKey) p.values.length = valuesPerKey;
+  }
+  return props;
+}
+
+/** One line of the realtime feed. */
+export interface Recent { ts: number; kind: number; name: string; path: string; country: string; browser: string; refHost: string }
+
+/** The last few minutes of activity. */
+export interface Realtime {
+  /** Distinct visitors in the last 5 minutes. */
+  active: number;
+  /** Page views and events per unix minute. */
+  minutes: Map<number, number>;
+  recent: Recent[];
+}
+
+/** Reads the half hour before now. */
+export async function realtime(db: Db, siteId: number, now: number): Promise<Realtime> {
+  const [active, minutes, recent] = await Promise.all([
+    db.first<{ n: number }>(`select count(distinct visitor) as n from events
+		where site_id = ? and ts >= ? and kind in (1, 2)`, [siteId, now - 300]),
+    db.all<{ minute: number; n: number }>(`select ts / 60 as minute, count(*) as n from events
+		where site_id = ? and ts >= ? and kind in (1, 2) group by 1`, [siteId, now - 1800]),
+    db.all<Recent>(`select ts, kind, coalesce(name, '') as name, coalesce(path, '') as path, coalesce(country, '') as country,
+			coalesce(browser, '') as browser, coalesce(ref_host, '') as refHost
+		from events where site_id = ? and ts >= ? and kind in (1, 2) order by ts desc, id desc limit 25`, [siteId, now - 1800]),
+  ]);
+  return { active: active?.n ?? 0, minutes: new Map(minutes.map((r) => [r.minute, r.n])), recent };
+}
+
+/** A site's page views per local day (yyyymmdd) since the given time, for the sparklines on the overview page. */
+export async function dailyViews(db: Db, siteId: number, since: number): Promise<Map<number, number>> {
+  const rows = await db.all<{ day: number; n: number }>(`select local_day as day, count(*) as n from events
+		where site_id = ? and ts >= ? and kind = 1 group by 1`, [siteId, since]);
+  return new Map(rows.map((r) => [r.day, r.n]));
+}
+
+/** The total number of stored events, for diagnostics. */
+export async function countEvents(db: Db): Promise<number> {
+  return (await db.first<{ n: number }>("select count(*) as n from events"))?.n ?? 0;
+}

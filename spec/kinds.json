@@ -1,0 +1,4 @@
+{
+  "about": "The number stored in events.kind for each kind of event. Both editions must use the same numbers, or data moved from one to the other would be misread.",
+  "kinds": { "pageview": 1, "custom": 2, "performance": 3, "identify": 4 }
+}

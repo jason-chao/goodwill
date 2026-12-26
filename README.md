@@ -11,6 +11,20 @@ goodwill is a single program with a built-in database. It has no other services 
 - **You choose what is collected.** Referrer, browser, screen size, language, location detail and more can be switched off for each site.
 - **A dashboard that stays private.** It listens on its own address, separate from the public endpoint, so it can be kept on a private network.
 
+## Two editions
+
+goodwill comes in two editions that live side by side in this repository. They accept the same requests, keep events in the same tables, show the same dashboard, and are held to the same [shared test cases](spec/).
+
+| | [Go edition](go/) | [TypeScript edition](ts/) |
+|---|---|---|
+| Runs on | Your own server, as one binary | Cloudflare Workers with D1, or your own server with Node.js |
+| Suits | A small server you already run | Not running a server at all; or signing in through a central service |
+| Managing sites and keys | Command line | Settings page |
+| Location | Built-in country database | What Cloudflare (or your proxy) already knows; a database only on your own server, if you supply one |
+| Install | [go/docs/install.md](go/docs/install.md) | [ts/docs/install.md](ts/docs/install.md) |
+
+The rest of this page describes the Go edition unless it says otherwise.
+
 ## Status
 
 This is version 0.1: the core is in place and tested, and more is planned.
@@ -49,19 +63,29 @@ By default the public endpoint listens on `127.0.0.1:8080` and the dashboard on 
 
 ## Documentation
 
-- [Installing and running](go/docs/install.md)
-- [Configuration](go/docs/configuration.md)
+- [Installing and running the Go edition](go/docs/install.md), and its [configuration](go/docs/configuration.md)
+- [Installing and running the TypeScript edition](ts/docs/install.md)
 - [Tracking pages and events](docs/tracking.md)
 - [What is stored, and what is not](docs/privacy.md)
 
 ## Development
 
-The program is written in Go and lives in [`go/`](go/). Run these there:
+The Go edition lives in [`go/`](go/). Run these there:
 
 ```sh
 make test     # run the tests
 make check    # formatting, vet, staticcheck and tests with the race detector
 ```
+
+The TypeScript edition lives in [`ts/`](ts/). Run these there:
+
+```sh
+npm test              # run the tests
+npm run typecheck     # check the types
+npm run check:bundle  # build the Cloudflare version and check nothing server-only is in it
+```
+
+Behaviour both editions share is written as data in [`spec/`](spec/), and each edition's tests read it. A change to shared behaviour starts there.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 

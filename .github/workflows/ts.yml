@@ -1,0 +1,34 @@
+name: ts
+
+on:
+  push:
+    branches: [main]
+    paths: ["ts/**", "spec/**", "go/tracker/script.js", ".github/workflows/ts.yml"]
+  pull_request:
+    paths: ["ts/**", "spec/**", "go/tracker/script.js", ".github/workflows/ts.yml"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: ts
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ts/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Both editions serve the same tracker and dashboard files
+        run: |
+          cmp public/script.js ../go/tracker/script.js
+          diff -r public/static ../go/web/static
+      - run: npm run check:bundle

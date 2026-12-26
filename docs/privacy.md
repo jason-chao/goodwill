@@ -46,6 +46,8 @@ Two events with the same hash are treated as the same visitor. What makes this p
 - The old salt is **overwritten, not archived.** Once it is gone, nobody, including you, can recompute an old hash from an address, or tell whether a hash from Tuesday and one from Wednesday are the same person.
 - It is **left out of backups** made with `goodwill backup`.
 
+One exception: the TypeScript edition **on Cloudflare** keeps its data in D1, which holds a history of the database for up to 30 days that cannot be switched off. There, an overwritten salt can be recovered by the account's owner for that long. [The installation notes](../ts/docs/install.md#the-salt-and-cloudflares-database-history) say what that does and does not allow.
+
 Within one interval the hash is a pseudonym: stable, and in principle someone holding both the database and the current salt could test a guessed address against it. After the interval ends, that is no longer possible.
 
 ### Choosing the interval

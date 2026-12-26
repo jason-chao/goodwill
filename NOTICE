@@ -17,6 +17,11 @@ go/web/static/vendor/uplot.min.js, uplot.min.css
     uPlot (https://github.com/leeoniya/uPlot). Copyright (c) 2022 Leon Sorokin.
     MIT licence: go/web/static/vendor/uplot.LICENSE.
 
+ts/public/script.js, ts/public/static/
+    Copies of the tracker and of the dashboard's files above, for the
+    TypeScript edition; the same notices apply. The licence texts are beside
+    the originals in go/.
+
 Included in binaries built with "make build"
 --------------------------------------------
 
@@ -39,3 +44,22 @@ golang.org/x/crypto, x/sys, x/term                 BSD-3-Clause
 
 Their full licence texts are in each module's source, which "go mod download"
 places in the module cache.
+
+ts/src/core/enrich.ts
+    Contains the user agent data file of go-useragent
+    (https://github.com/medama-io/go-useragent), release 1.2.5, unchanged, so
+    that both editions recognise browsers alike. MIT licence; the copyright
+    notice is beside the data.
+
+npm packages used by the TypeScript edition (ts/)
+-------------------------------------------------
+
+hono, @hono/node-server                             MIT
+oauth4webapi, jose                                  MIT
+isbot                                               Unlicense
+better-sqlite3 (own server only)                    MIT
+mmdb-lib (own server only, when a location
+    database is supplied)                           MIT
+
+Their full licence texts are in each package, which "npm install" places in
+ts/node_modules. No location database is included with this edition.

@@ -1,0 +1,6 @@
+/script.js
+  Cache-Control: public, max-age=86400
+  Cross-Origin-Resource-Policy: cross-origin
+/static/*
+  Cache-Control: public, max-age=3600
+  X-Content-Type-Options: nosniff
