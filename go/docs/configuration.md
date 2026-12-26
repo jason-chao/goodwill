@@ -46,11 +46,11 @@ goodwill site key ID
 | `--name` | text | | Display name |
 | `--domains` | hostnames, or `any` | any | Hostnames allowed to send events. `example.com` also covers `www.example.com`; `*.example.com` covers every subdomain |
 | `--timezone` | an IANA zone such as `Europe/London` | `UTC` | Decides where days and hours begin. Applies to events recorded from now on; earlier events keep the day they were filed under |
-| `--salt-interval` | `day`, `week`, `month` or `<n>d` | `day` | How long a visitor can be recognised. See [Privacy](privacy.md#how-visitors-are-counted) |
+| `--salt-interval` | `day`, `week`, `month` or `<n>d` | `day` | How long a visitor can be recognised. See [Privacy](../../docs/privacy.md#how-visitors-are-counted) |
 | `--location` | `none`, `country`, `region`, `city` | `country` | How much location detail to keep. Region and city need a city-level database |
 | `--ip-mode` | `full`, `masked` | `full` | `masked` hashes a shortened address and ignores the browser, which is more private and less precise |
 | `--ignore-ips` | addresses or CIDR ranges, or `none` | none | Events from these addresses are discarded, for example your own office |
-| `--trusted-sources` | addresses or CIDR ranges, or `none` | none | Your own servers, which may send events on behalf of visitors. See [Tracking](tracking.md#events-from-your-server) |
+| `--trusted-sources` | addresses or CIDR ranges, or `none` | none | Your own servers, which may send events on behalf of visitors. See [Tracking](../../docs/tracking.md#events-from-your-server) |
 | `--keep-query` | query-string keys, or `none` | none | Keys kept as part of the page path. Everything else in the query string is dropped |
 | `--collect` | `name=on` or `name=off`, comma-separated | see below | Switch individual data points on or off |
 

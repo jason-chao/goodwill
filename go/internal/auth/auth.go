@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
-	"github.com/jason-chao/goodwill/internal/store"
+	"github.com/jason-chao/goodwill/go/internal/store"
 )
 
 // Argon2id parameters: 19 MiB of memory, two passes, one thread.

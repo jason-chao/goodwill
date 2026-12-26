@@ -4,18 +4,18 @@ is built with the following third-party work.
 Bundled in this repository
 --------------------------
 
-tracker/script.js
+go/tracker/script.js
     The browser tracker from Umami (https://github.com/umami-software/umami),
-    built unmodified from the release named in tracker/VERSION.
-    Copyright (c) 2022 Umami Software, Inc. MIT licence: tracker/LICENSE.
+    built unmodified from the release named in go/tracker/VERSION.
+    Copyright (c) 2022 Umami Software, Inc. MIT licence: go/tracker/LICENSE.
 
-web/static/vendor/htmx.min.js
+go/web/static/vendor/htmx.min.js
     htmx (https://github.com/bigskysoftware/htmx). Zero-Clause BSD licence:
-    web/static/vendor/htmx.LICENSE.
+    go/web/static/vendor/htmx.LICENSE.
 
-web/static/vendor/uplot.min.js, uplot.min.css
+go/web/static/vendor/uplot.min.js, uplot.min.css
     uPlot (https://github.com/leeoniya/uPlot). Copyright (c) 2022 Leon Sorokin.
-    MIT licence: web/static/vendor/uplot.LICENSE.
+    MIT licence: go/web/static/vendor/uplot.LICENSE.
 
 Included in binaries built with "make build"
 --------------------------------------------

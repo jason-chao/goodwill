@@ -31,7 +31,7 @@ A test, `TestNoRawIdentifiersOnDisk`, sends traffic and then reads the database 
 | A visitor hash and a visit ID | 8 bytes each | |
 | The ID from `identify()` | `user-123` | **off unless you turn it on** |
 
-The switches are per site: see [Configuration](configuration.md#site-settings).
+The switches are per site: see [Configuration](../go/docs/configuration.md#site-settings).
 
 ## How visitors are counted
 

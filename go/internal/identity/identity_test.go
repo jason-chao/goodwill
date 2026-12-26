@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jason-chao/goodwill/internal/store"
+	"github.com/jason-chao/goodwill/go/internal/store"
 )
 
 // memSalts is a SaltStore that, like the real one, holds one salt per site.

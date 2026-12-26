@@ -14,9 +14,9 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/jason-chao/goodwill/internal/config"
-	"github.com/jason-chao/goodwill/internal/identity"
-	"github.com/jason-chao/goodwill/internal/store"
+	"github.com/jason-chao/goodwill/go/internal/config"
+	"github.com/jason-chao/goodwill/go/internal/identity"
+	"github.com/jason-chao/goodwill/go/internal/store"
 )
 
 // Addresses come from the ranges reserved for documentation.

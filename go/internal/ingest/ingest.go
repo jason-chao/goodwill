@@ -20,11 +20,11 @@ import (
 
 	"zgo.at/isbot"
 
-	"github.com/jason-chao/goodwill/internal/config"
-	"github.com/jason-chao/goodwill/internal/enrich"
-	"github.com/jason-chao/goodwill/internal/geo"
-	"github.com/jason-chao/goodwill/internal/identity"
-	"github.com/jason-chao/goodwill/internal/store"
+	"github.com/jason-chao/goodwill/go/internal/config"
+	"github.com/jason-chao/goodwill/go/internal/enrich"
+	"github.com/jason-chao/goodwill/go/internal/geo"
+	"github.com/jason-chao/goodwill/go/internal/identity"
+	"github.com/jason-chao/goodwill/go/internal/store"
 )
 
 const (

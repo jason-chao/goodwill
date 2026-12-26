@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jason-chao/goodwill/internal/store"
+	"github.com/jason-chao/goodwill/go/internal/store"
 )
 
 // VisitTimeout is how long a visitor can be idle before their next event

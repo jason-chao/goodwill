@@ -3,7 +3,7 @@ package dashboard
 import (
 	"net/url"
 
-	"github.com/jason-chao/goodwill/internal/store"
+	"github.com/jason-chao/goodwill/go/internal/store"
 )
 
 const panelLimit = 10

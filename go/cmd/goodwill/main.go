@@ -22,14 +22,14 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/jason-chao/goodwill/internal/auth"
-	"github.com/jason-chao/goodwill/internal/config"
-	"github.com/jason-chao/goodwill/internal/dashboard"
-	"github.com/jason-chao/goodwill/internal/geo"
-	"github.com/jason-chao/goodwill/internal/identity"
-	"github.com/jason-chao/goodwill/internal/ingest"
-	"github.com/jason-chao/goodwill/internal/store"
-	"github.com/jason-chao/goodwill/tracker"
+	"github.com/jason-chao/goodwill/go/internal/auth"
+	"github.com/jason-chao/goodwill/go/internal/config"
+	"github.com/jason-chao/goodwill/go/internal/dashboard"
+	"github.com/jason-chao/goodwill/go/internal/geo"
+	"github.com/jason-chao/goodwill/go/internal/identity"
+	"github.com/jason-chao/goodwill/go/internal/ingest"
+	"github.com/jason-chao/goodwill/go/internal/store"
+	"github.com/jason-chao/goodwill/go/tracker"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".

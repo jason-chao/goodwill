@@ -4,13 +4,15 @@ Bug reports and pull requests are welcome.
 
 ## Working on the code
 
+The Go code, its Makefile and its scripts are in `go/`. Run these there:
+
 ```sh
 make test     # run the tests
 make check    # everything CI runs
 make build    # build ./goodwill with the country database
 ```
 
-The layout:
+The layout, inside `go/`:
 
 | Path | Contents |
 |---|---|

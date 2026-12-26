@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jason-chao/goodwill/internal/auth"
-	"github.com/jason-chao/goodwill/internal/store"
+	"github.com/jason-chao/goodwill/go/internal/auth"
+	"github.com/jason-chao/goodwill/go/internal/store"
 )
 
 var now = time.Date(2026, 6, 15, 13, 30, 0, 0, time.UTC)

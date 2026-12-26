@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jason-chao/goodwill/internal/store"
+	"github.com/jason-chao/goodwill/go/internal/store"
 )
 
 // period is the date range a dashboard page covers, as whole days in the

@@ -31,7 +31,7 @@ You need Go 1.26 or later.
 
 ```sh
 git clone https://github.com/jason-chao/goodwill.git
-cd goodwill
+cd goodwill/go
 make build            # downloads a country database and builds ./goodwill
 
 ./goodwill user add admin
@@ -45,16 +45,18 @@ make build            # downloads a country database and builds ./goodwill
 <script defer src="https://stats.example.com/script.js" data-website-id="YOUR-WEBSITE-ID"></script>
 ```
 
-By default the public endpoint listens on `127.0.0.1:8080` and the dashboard on `127.0.0.1:8081`. [docs/install.md](docs/install.md) covers putting it behind a reverse proxy, and running it as a service or in a container.
+By default the public endpoint listens on `127.0.0.1:8080` and the dashboard on `127.0.0.1:8081`. [go/docs/install.md](go/docs/install.md) covers putting it behind a reverse proxy, and running it as a service or in a container.
 
 ## Documentation
 
-- [Installing and running](docs/install.md)
-- [Configuration](docs/configuration.md)
+- [Installing and running](go/docs/install.md)
+- [Configuration](go/docs/configuration.md)
 - [Tracking pages and events](docs/tracking.md)
 - [What is stored, and what is not](docs/privacy.md)
 
 ## Development
+
+The program is written in Go and lives in [`go/`](go/). Run these there:
 
 ```sh
 make test     # run the tests

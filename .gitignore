@@ -1,6 +1,6 @@
 # Build output
-/goodwill
-/dist/
+/go/goodwill
+/go/dist/
 
 # Databases and local configuration
 *.db
@@ -8,7 +8,7 @@
 *.db-wal
 *.mmdb
 *.mmdb.gz
-/goodwill.toml
+/go/goodwill.toml
 
 # Deployment notes for a particular installation never belong in the repository
 /deploy.local/

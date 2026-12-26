@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jason-chao/goodwill/internal/auth"
-	"github.com/jason-chao/goodwill/internal/store"
-	"github.com/jason-chao/goodwill/web"
+	"github.com/jason-chao/goodwill/go/internal/auth"
+	"github.com/jason-chao/goodwill/go/internal/store"
+	"github.com/jason-chao/goodwill/go/web"
 )
 
 // Server serves the dashboard.

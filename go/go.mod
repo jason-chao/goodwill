@@ -1,4 +1,4 @@
-module github.com/jason-chao/goodwill
+module github.com/jason-chao/goodwill/go
 
 go 1.26.0
 
