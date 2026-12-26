@@ -96,6 +96,7 @@ export function accessOf(host: Host): Access {
     if (!row || row.exp <= now() || row.seen + IDLE <= now()) return null;
     // The emergency secret is meant to be set for a short while. Taking it away again ends the sessions it began.
     if (row.method === "emergency" && !config.adminSecret) return null;
+    if (row.method === "password" && config.noAccounts) return null;
     return row;
   };
   async function begin(c: Context, sub: string, who: string, method: Method, exp: number) {
@@ -216,7 +217,7 @@ export function accessOf(host: Host): Access {
       return { name: s.who, csrf: s.csrf, sub: s.sub, method: s.method, ends: s.exp };
     },
     async methods() {
-      const any = !!config.adminSecret || !!(await db.first("select 1 from users limit 1"));
+      const any = !!config.adminSecret || (!config.noAccounts && !!(await db.first("select 1 from users limit 1")));
       return { service: o?.name, password: any };
     },
     sameOrigin(c) {
@@ -234,6 +235,7 @@ export function accessOf(host: Host): Access {
         await begin(c, "emergency:admin", "admin (emergency access)", "emergency", now() + LASTS.emergency);
         return null;
       }
+      if (config.noAccounts) return "Wrong username or password.";
       const u = await db.first<{ id: number; username: string; password_hash: string }>("select id, username, password_hash from users where username = ?", [name]);
       // The work of checking is done even for a name that does not exist, so that the time taken does not give names away.
       const ok = await checkPassword(u?.password_hash ?? "$pbkdf2-sha256$i=100000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", password);
@@ -248,6 +250,7 @@ export function accessOf(host: Host): Access {
     },
     accounts: () => db.all("select id, username, created_at from users order by username"),
     async setAccount(username, password) {
+      if (config.noAccounts) return "Accounts kept here are switched off on this installation.";
       const name = username.trim().toLowerCase();
       if (!USERNAME.test(name)) return "A username is 1 to 40 lower-case letters, digits, dots, hyphens or underscores, starting with a letter or digit.";
       if (password.length < MIN_PASSWORD) return `A password needs at least ${MIN_PASSWORD} characters.`;

@@ -96,7 +96,7 @@ export async function start() {
     config: {
       version, host: "server", secret: setting("SECRET") ?? readFileSync(secretFile, "utf8").trim(),
       secureCookies: setting("SECURE_COOKIES") ? setting("SECURE_COOKIES") === "on" : !!publicUrl?.startsWith("https:"),
-      publicUrl, adminSecret: setting("ADMIN_SECRET"), oidc,
+      publicUrl, adminSecret: setting("ADMIN_SECRET"), noAccounts: setting("ACCOUNTS") === "off", oidc,
       eventsPerMinute: Number(setting("EVENTS_PER_MINUTE") ?? 600), maxBodyBytes: Number(setting("MAX_BODY_BYTES") ?? 65536),
       locationCredit: lookup && credit ? { text: credit, url: setting("GEO_ATTRIBUTION_URL") ?? "" } : undefined,
     },

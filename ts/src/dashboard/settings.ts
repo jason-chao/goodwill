@@ -97,7 +97,7 @@ ${noteOf(note)}
     <p>${config.oidc ? html`People sign in with <strong>${config.oidc.name}</strong>, which decides who may enter.` : "No sign-in service is set up."}
     ${config.adminSecret ? html` <strong>Emergency access is switched on</strong>: anyone holding the emergency secret can sign in as “admin”. Remove the secret from the host's settings when it is no longer needed.` : ""}</p>
   </div>
-  <h3>Accounts kept here</h3>
+  ${config.noAccounts ? "" : html`<h3>Accounts kept here</h3>
   ${accounts.length === 0 ? html`<p class="empty">None.</p>` : html`<table class="plain"><tbody>${accounts.map((a) => html`<tr><th scope="row">${a.username}</th><td class="muted">added ${when(a.created_at)} UTC</td>
     <td><form class="inline" method="post" action="/settings/accounts/${a.id}/remove">${csrf(user)}<button class="plain" type="submit">Remove</button></form></td></tr>`)}</tbody></table>`}
   <form class="stack" method="post" action="/settings/accounts" autocomplete="off">
@@ -106,7 +106,7 @@ ${noteOf(note)}
     <label for="acc-name">Username</label><input id="acc-name" name="username" required maxlength="40" autocomplete="off">
     <label for="acc-pass">Password (at least ${MIN_PASSWORD} characters)</label><input id="acc-pass" name="password" type="password" required minlength="${MIN_PASSWORD}" autocomplete="new-password">
     <div><button type="submit">Save account</button></div>
-  </form>
+  </form>`}
   <h3>Signed in now</h3>
   <table class="plain"><tbody>${people.map((p) => html`<tr><th scope="row">${p.who}</th><td class="muted">${p.method === "service" ? "sign-in service" : p.method}, ${p.devices} ${p.devices === 1 ? "session" : "sessions"}, last active ${when(p.seen)} UTC</td>
     <td><form class="inline" method="post" action="/settings/people/end">${csrf(user)}<input type="hidden" name="sub" value="${p.sub}"><button class="plain" type="submit">Sign out</button></form></td></tr>`)}</tbody></table>

@@ -167,6 +167,28 @@ describe("settings", () => {
     expect((await as("/signin", { username: "ada", password: "another long password" })).status).toBe(401);
   });
 
+  it("does without accounts kept here when they are switched off", async () => {
+    const w = make(); await w.emergency();
+    const csrf = await w.csrf();
+    await w.go("/settings/accounts", { form: { csrf, username: "ada", password: "long enough password" } });
+    w.host.config.noAccounts = true;
+    expect(await (await w.go("/settings")).text()).not.toContain("Accounts kept here");
+    expect((await w.go("/settings/accounts", { form: { csrf, username: "bob", password: "long enough password" } })).status).toBe(400);
+    expect((await w.db.all("select 1 from users")).length).toBe(1);
+    await w.go("/signout", { form: { csrf } });
+    // The account that already exists is not let in, though the emergency secret still is.
+    expect((await w.go("/signin", { form: { username: "ada", password: "long enough password" } })).status).toBe(401);
+    expect((await w.emergency()).status).toBe(303);
+    // With no emergency secret either, the sign-in page asks for no username or password.
+    const only = make({ service: true, adminSecret: null });
+    await only.db.run("insert into users (username, password_hash, created_at) values ('ada', 'x', 0)");
+    expect(await (await only.go("/signin")).text()).toContain('name="password"');
+    only.host.config.noAccounts = true;
+    const page = await (await only.go("/signin")).text();
+    expect(page).toContain("/api/signin/start");
+    expect(page).not.toContain('name="password"');
+  });
+
   it("signs out", async () => {
     const w = make(); await w.emergency();
     const out = await w.go("/signout", { form: { csrf: await w.csrf() } });

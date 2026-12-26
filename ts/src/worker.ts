@@ -15,6 +15,7 @@ export interface Env {
   SIGNIN_LIMIT?: RateLimit;
   SECRET: string;
   ADMIN_SECRET?: string;
+  ACCOUNTS?: string;
   PUBLIC_URL?: string;
   OIDC_ISSUER?: string; OIDC_CLIENT_ID?: string; OIDC_CLIENT_SECRET?: string; OIDC_NAME?: string;
   MAX_BODY_BYTES?: string;
@@ -37,7 +38,7 @@ function hostFor(env: Env, req: Request): Host {
     db: d1(env.DB),
     config: {
       version: VERSION, host: "cloudflare", secret: env.SECRET, secureCookies: url.protocol === "https:",
-      publicUrl: env.PUBLIC_URL?.replace(/\/+$/, "") || undefined, adminSecret: env.ADMIN_SECRET || undefined, oidc,
+      publicUrl: env.PUBLIC_URL?.replace(/\/+$/, "") || undefined, adminSecret: env.ADMIN_SECRET || undefined, noAccounts: env.ACCOUNTS === "off", oidc,
       eventsPerMinute: env.EVENTS_LIMIT ? 1 : 0, maxBodyBytes: Number(env.MAX_BODY_BYTES ?? 65536),
     },
     caller(r) {

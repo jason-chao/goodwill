@@ -19,6 +19,7 @@
   "vars": {
     // The address people use, with no trailing slash.
     "PUBLIC_URL": "https://stats.example.com"
+    // "ACCOUNTS": "off" does without usernames and passwords kept here, when a sign-in service is the only way in.
   }
   // Secrets (set with "wrangler secret put NAME", never written here):
   //   SECRET              any long random text; signs the short-lived sign-in cookie

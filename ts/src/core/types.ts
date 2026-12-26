@@ -58,6 +58,8 @@ export interface Config {
   publicUrl?: string;
   /** An emergency way in: with this set, "admin" can sign in with it as the password. */
   adminSecret?: string;
+  /** Switches off accounts kept here (username and password), for an installation where a sign-in service is the only way in. */
+  noAccounts?: boolean;
   oidc?: { issuer: string; clientId: string; clientSecret: string; name: string };
   /** Events per minute accepted from one address that is not a trusted sender. 0 for no limit. */
   eventsPerMinute: number;

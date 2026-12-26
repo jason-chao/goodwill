@@ -76,6 +76,7 @@ All settings are environment variables.
 | `GOODWILL_EVENTS_PER_MINUTE` | `600` | Events accepted from one address in a minute; `0` for no limit |
 | `GOODWILL_MAX_BODY_BYTES` | `65536` | Largest single event request |
 | `GOODWILL_ADMIN_SECRET` | | Emergency access: sign in as `admin` with this as the password |
+| `GOODWILL_ACCOUNTS` | `on` | `off` to do without accounts kept here (below) |
 | `GOODWILL_SECURE_COOKIES` | `on` when the public URL is HTTPS | Send the sign-in cookie over HTTPS only |
 | `GOODWILL_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`, `_NAME` | | A sign-in service (below) |
 | `GOODWILL_COUNTRY_HEADER`, `_REGION_HEADER`, `_CITY_HEADER` | | Headers in which a trusted proxy says where the visitor is |
@@ -105,7 +106,7 @@ writes a complete copy while the server runs. The copy **leaves out the salts**,
 Everyone who can sign in can see every site and change every setting. There are three ways in:
 
 - **A sign-in service** that speaks OpenID Connect, which then decides who may enter. Register goodwill with it as a confidential client using the authorization code flow with PKCE, with the redirect address `<your address>/api/signin/callback`. If the service supports back-channel logout, give it `<your address>/api/signin/logout`, and goodwill ends a person's sessions the moment the service says so. Then set the issuer, client id, client secret, and the name people know the service by. If the service puts a `session_expiry` claim (Unix seconds) in the ID token, the session ends then at the latest.
-- **Accounts kept here**, with a username and password, added on the Settings page.
+- **Accounts kept here**, with a username and password, added on the Settings page. Where a sign-in service is the only way in that you want, switch them off with `GOODWILL_ACCOUNTS=off` (on Cloudflare, `"ACCOUNTS": "off"` among the `vars`): the Settings page then offers no accounts, and no username and password is accepted except the emergency secret while that is set.
 - **The emergency secret.** While it is set, `admin` can sign in with it. It is for the first sign-in and for when the other ways are unavailable. Its sessions last an hour, and end when the secret is removed.
 
 A session ends after an hour without use: after 24 hours at most with a sign-in service, 12 with a password.
