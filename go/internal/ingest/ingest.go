@@ -138,6 +138,9 @@ type payload struct {
 	ID        string          `json:"id"`
 	Data      map[string]any  `json:"data"`
 	IP        string          `json:"ip"`
+	Country   string          `json:"country"`
+	Region    string          `json:"region"`
+	City      string          `json:"city"`
 	UserAgent string          `json:"userAgent"`
 	Timestamp json.RawMessage `json:"timestamp"`
 	LCP       *float64        `json:"lcp"`
@@ -295,7 +298,12 @@ func (h *Handler) process(rq *request, env *envelope, batch bool) result {
 	}
 
 	addr, userAgent, ts := rq.remote, rq.userAgent, now.Unix()
+	var supplied enrich.Location
+	var hasSupplied bool
 	if trusted {
+		// A sender that sits behind a network which already knows where the
+		// visitor is can pass that on, instead of leaving it to a lookup here.
+		supplied, hasSupplied = enrich.SuppliedLocation(p.Country, p.Region, p.City)
 		if p.IP != "" {
 			a, err := netip.ParseAddr(strings.TrimSpace(p.IP))
 			if err != nil {
@@ -403,7 +411,11 @@ func (h *Handler) process(rq *request, env *envelope, batch bool) result {
 		ev.Lang = enrich.Language(p.Language)
 	}
 	if collect.Location != "none" {
-		loc := h.geo.Lookup(addr)
+		loc := supplied
+		if !hasSupplied {
+			found := h.geo.Lookup(addr)
+			loc = enrich.Location{Country: found.Country, Region: found.Region, City: found.City}
+		}
 		ev.Country = loc.Country
 		if collect.Location == "region" || collect.Location == "city" {
 			ev.Region = loc.Region

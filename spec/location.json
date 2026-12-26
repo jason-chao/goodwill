@@ -1,0 +1,23 @@
+{
+  "about": "A trusted sender may supply the visitor's location as country, region and city. Each case gives what was supplied and what must be stored. A null result means the supplied location is not usable at all, and the edition falls back to whatever else it has.",
+  "cases": [
+    { "name": "country only", "supplied": { "country": "GB" }, "want": { "country": "GB", "region": "", "city": "" } },
+    { "name": "lower case and spaces", "supplied": { "country": " gb " }, "want": { "country": "GB", "region": "", "city": "" } },
+    { "name": "nothing supplied", "supplied": {}, "want": null },
+    { "name": "unknown marker", "supplied": { "country": "XX" }, "want": null },
+    { "name": "anonymising network marker", "supplied": { "country": "T1" }, "want": null },
+    { "name": "three letters", "supplied": { "country": "GBR" }, "want": null },
+    { "name": "not letters", "supplied": { "country": "G1" }, "want": null },
+    { "name": "region without a country", "supplied": { "region": "ENG", "city": "Leeds" }, "want": null },
+    { "name": "short region code gets the country in front", "supplied": { "country": "GB", "region": "ENG" }, "want": { "country": "GB", "region": "GB-ENG", "city": "" } },
+    { "name": "full region code is kept", "supplied": { "country": "us", "region": "us-tx" }, "want": { "country": "US", "region": "US-TX", "city": "" } },
+    { "name": "numeric region code", "supplied": { "country": "FR", "region": "75" }, "want": { "country": "FR", "region": "FR-75", "city": "" } },
+    { "name": "region of another country is dropped", "supplied": { "country": "GB", "region": "US-TX" }, "want": { "country": "GB", "region": "", "city": "" } },
+    { "name": "region name instead of a code is dropped", "supplied": { "country": "GB", "region": "England" }, "want": { "country": "GB", "region": "", "city": "" } },
+    { "name": "city", "supplied": { "country": "GB", "region": "ENG", "city": " Leeds " }, "want": { "country": "GB", "region": "GB-ENG", "city": "Leeds" } },
+    { "name": "city with accents", "supplied": { "country": "DE", "city": "Köln" }, "want": { "country": "DE", "region": "", "city": "Köln" } },
+    { "name": "control characters in a city become spaces", "supplied": { "country": "GB", "city": "New\tcastle\n" }, "want": { "country": "GB", "region": "", "city": "New castle" } },
+    { "name": "a city that a spreadsheet would run as a formula is dropped", "supplied": { "country": "GB", "city": "=HYPERLINK(1)" }, "want": { "country": "GB", "region": "", "city": "" } },
+    { "name": "a long city is cut to 100 characters", "supplied": { "country": "GB", "city": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }, "want": { "country": "GB", "region": "", "city": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } }
+  ]
+}

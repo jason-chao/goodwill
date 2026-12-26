@@ -103,6 +103,7 @@ type row struct {
 	Name, Host, Path, Title, RefHost, Channel    sql.NullString
 	UTMSource, Browser, OS, Device, Screen, Lang sql.NullString
 	Country, Tag, DistinctID, Props              sql.NullString
+	Region, City                                 sql.NullString
 	LCP                                          sql.NullFloat64
 	TS                                           int64
 	LocalDay, LocalHour                          int
@@ -118,7 +119,7 @@ func (e *env) rows() []row {
 	}
 	defer db.Close()
 	rs, err := db.Query(`select kind, name, host, path, title, ref_host, channel, utm_source, browser, os, device,
-		screen, lang, country, tag, distinct_id, props, lcp, ts, local_day, local_hour, visitor, visit from events order by id`)
+		screen, lang, country, tag, distinct_id, props, lcp, ts, local_day, local_hour, visitor, visit, region, city from events order by id`)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -128,7 +129,7 @@ func (e *env) rows() []row {
 		var r row
 		if err := rs.Scan(&r.Kind, &r.Name, &r.Host, &r.Path, &r.Title, &r.RefHost, &r.Channel, &r.UTMSource,
 			&r.Browser, &r.OS, &r.Device, &r.Screen, &r.Lang, &r.Country, &r.Tag, &r.DistinctID, &r.Props,
-			&r.LCP, &r.TS, &r.LocalDay, &r.LocalHour, &r.Visitor, &r.Visit); err != nil {
+			&r.LCP, &r.TS, &r.LocalDay, &r.LocalHour, &r.Visitor, &r.Visit, &r.Region, &r.City); err != nil {
 			e.t.Fatal(err)
 		}
 		out = append(out, r)
@@ -357,6 +358,55 @@ func TestOverridesNeedTrust(t *testing.T) {
 	future := payload()
 	future["timestamp"] = e.now.Add(time.Hour).Unix()
 	wantStatus(t, e.send("event", future, header("Authorization", "Bearer "+key)), http.StatusBadRequest)
+}
+
+func TestSuppliedLocationNeedsTrust(t *testing.T) {
+	e := newEnv(t, func(s *store.Site) { s.Settings.Collect.Location = "city" })
+	key, err := e.st.NewIngestKey(e.site.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	where := func(country string) map[string]any {
+		return map[string]any{"hostname": "example.com", "url": "/", "country": country, "region": "ENG", "city": "Leeds"}
+	}
+
+	wantStatus(t, e.send("event", where("gb")), http.StatusOK)
+	wantStatus(t, e.send("event", where("gb"), header("Authorization", "Bearer "+key)), http.StatusOK)
+	wantStatus(t, e.send("event", where("XX"), header("Authorization", "Bearer "+key)), http.StatusOK)
+	rows := e.rows()
+	if len(rows) != 3 {
+		t.Fatalf("stored %d events, want 3", len(rows))
+	}
+	if plain := rows[0]; plain.Country.Valid || plain.Region.Valid || plain.City.Valid {
+		t.Errorf("untrusted sender: location %q %q %q was taken from the payload", plain.Country.String, plain.Region.String, plain.City.String)
+	}
+	if keyed := rows[1]; keyed.Country.String != "GB" || keyed.Region.String != "GB-ENG" || keyed.City.String != "Leeds" {
+		t.Errorf("trusted sender: location %q %q %q, want GB GB-ENG Leeds", keyed.Country.String, keyed.Region.String, keyed.City.String)
+	}
+	if unknown := rows[2]; unknown.Country.Valid {
+		t.Errorf("an unknown marker was stored as country %q", unknown.Country.String)
+	}
+}
+
+func TestSuppliedLocationRespectsSiteSetting(t *testing.T) {
+	for setting, want := range map[string][3]string{
+		"none": {"", "", ""}, "country": {"GB", "", ""}, "region": {"GB", "GB-ENG", ""}, "city": {"GB", "GB-ENG", "Leeds"},
+	} {
+		e := newEnv(t, func(s *store.Site) { s.Settings.Collect.Location = setting })
+		key, err := e.st.NewIngestKey(e.site.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		where := map[string]any{"hostname": "example.com", "url": "/", "country": "GB", "region": "ENG", "city": "Leeds"}
+		wantStatus(t, e.send("event", where, header("Authorization", "Bearer "+key)), http.StatusOK)
+		rows := e.rows()
+		if len(rows) != 1 {
+			t.Fatalf("%s: stored %d events, want 1", setting, len(rows))
+		}
+		if got := [3]string{rows[0].Country.String, rows[0].Region.String, rows[0].City.String}; got != want {
+			t.Errorf("location %q: stored %v, want %v", setting, got, want)
+		}
+	}
 }
 
 func TestTrustedSourceAddress(t *testing.T) {

@@ -79,12 +79,16 @@ curl -X POST https://stats.example.com/api/send \
 
 A server usually reports something a visitor did. To count it against that visitor rather than against your server, pass the visitor's address and user agent along in the payload as `ip` and `userAgent`. You may also pass `timestamp` (Unix seconds) for an event that happened a little earlier.
 
-Because these three fields let a sender speak for someone else, goodwill only honours them from a **trusted sender**. There are two ways to be one:
+Because these fields let a sender speak for someone else, goodwill only honours them from a **trusted sender**. There are two ways to be one:
 
 - **An ingest key.** `goodwill site key ID` prints a key, once. Send it as `Authorization: Bearer <key>`. Issuing a new key cancels the old one.
 - **A trusted address.** `goodwill site set ID --trusted-sources 192.0.2.10` trusts everything from that address. Use this for client libraries that cannot send an extra header, such as `@umami/node`.
 
-From anyone else, `ip`, `userAgent` and `timestamp` are ignored and the event is attributed to whoever sent it.
+From anyone else, these fields are ignored and the event is attributed to whoever sent it.
+
+### Passing on where the visitor is
+
+A server that sits behind a network or host which already tells it where each visitor is can pass that on, as `country` (two letters, such as `GB`), and optionally `region` (such as `ENG` or `GB-ENG`) and `city`. goodwill then uses what it was given, and looks nothing up for that event. Only a trusted sender is believed, and the site's location setting still decides how much is kept. A `region` or `city` without a usable `country` is ignored. These three fields are goodwill's own: an Umami server ignores them.
 
 A trusted sender can also post up to 500 events at once to `/api/batch`, as a JSON array of the same `{type, payload}` objects.
 
