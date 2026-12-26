@@ -131,6 +131,41 @@ create table if not exists sessions (
 ) without rowid;
 create index if not exists sessions_sub on sessions (sub);
 
+-- Everyone who has signed in to the dashboard, apart from the emergency way
+-- in. sub is how the way they signed in names them: "service:" and the
+-- sign-in service's identifier, or "password:" and the account's number.
+-- An administrator sees and changes everything.
+create table if not exists people (
+    id         integer primary key,
+    sub        text    not null unique,
+    name       text    not null,
+    admin      integer not null default 0,
+    first_seen integer not null,
+    last_seen  integer not null
+);
+
+-- Which sites someone who is not an administrator may see, and whether they
+-- may also change the site's settings ('viewer' or 'manager').
+create table if not exists access (
+    sub     text    not null,
+    site_id integer not null,
+    level   text    not null,
+    primary key (sub, site_id)
+) without rowid;
+
+-- Every change to the two tables above: who made it, about whom, and what
+-- it was, in words. Names are kept as text so that a line still reads
+-- after the person has been removed.
+create table if not exists access_log (
+    id      integer primary key,
+    at      integer not null,
+    by_sub  text    not null,
+    by_name text    not null,
+    sub     text    not null,
+    name    text    not null,
+    what    text    not null
+);
+
 -- Daily summaries, so that a page covering months does not read every event.
 -- They are worked out from the events table once a day is over, and can be
 -- emptied at any time: they are built again from the events.

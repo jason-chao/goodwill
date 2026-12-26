@@ -1,17 +1,18 @@
 // The dashboard's pages and the parts of them that htmx fetches on their own. Signing in and out, the
 // settings pages and the static files are provided elsewhere: by the time a request reaches these routes,
-// a middleware has put the signed-in person in c.get("user").
+// the gate (gate.ts) has put the signed-in person, the sites they may see and, on a site's pages, the site
+// itself where the pages find them. A page never looks a site up for itself: what the gate did not hand
+// over is not there.
 import { Hono, type Context } from "hono";
 import type { Config, Db, Site } from "../core/types.ts";
-import type { Sites } from "../core/sites.ts";
+import { atLeast, levelOf } from "../core/people.ts";
+import type { Env } from "./gate.ts";
 import { local } from "../core/time.ts";
 import { lastEvent, validDimension, type Stats } from "./query.ts";
 import { planSummary, readEventProps, readMeasures, readMeasuresUntil, readStats, readStatsUntil } from "./summary.ts";
 import { bucketOf, clock, longDate, parseFilters, parseMeasure, parsePeriod, periodQuery, previous, running, viewQuery, type View } from "./period.ts";
 import { buildChart, buildPanel, cardDefs, chips, compareNote, cutOfPrevious, needsVisits, nowView, PANEL_LIMIT, realtimeView, siteCard, tiles, zoneOf, type PanelView } from "./panels.ts";
-import { alone, page, panel, problemPage, props, realtimeData, realtimePage, siteHead, sitePage, sitesPage, snippet, type Markup, type Problem } from "./views.ts";
-
-type Env = { Variables: { user: { name: string; csrf: string } } };
+import { alone, page, panel, problemPage, props, realtimeData, realtimePage, siteHead, sitePage, sitesPage, snippet, type Markup, type Problem, type Tab } from "./views.ts";
 
 /** The headers every dashboard response carries. Nothing is loaded from elsewhere and nothing may frame it. */
 export const DASHBOARD_HEADERS: Record<string, string> = {
@@ -35,7 +36,7 @@ export function problem(c: Context, kind: Problem, config: Config): Response | P
   // A database that has been asked for too much at once says so. That passes by itself.
   if (kind === "busy") c.header("Retry-After", "5");
   if (partial(c)) return c.text(kind === "busy" ? "The database is busy. Try again in a few seconds.\n" : kind === "notfound" ? "not found\n" : "internal error\n", status);
-  const user = (c as Context<Env>).get("user") as Env["Variables"]["user"] | undefined;
+  const user = (c as unknown as Context<Env>).get("user") as Env["Variables"]["user"] | undefined;
   return c.html(problemPage(kind, config, user), status);
 }
 
@@ -52,8 +53,8 @@ export function publicUrlOf(c: Context, config: Config): { url: string; assumed:
   return { url: configured || new URL(c.req.url).origin, assumed: !configured };
 }
 
-export function dashboardRoutes(deps: { db: Db; sites: Sites; config: Config; now(): number }): Hono<Env> {
-  const { db, sites, config } = deps;
+export function dashboardRoutes(deps: { db: Db; config: Config; now(): number }): Hono<Env> {
+  const { db, config } = deps;
   const credit = config.locationCredit?.text ? config.locationCredit : undefined;
   const app = new Hono<Env>();
 
@@ -69,19 +70,14 @@ export function dashboardRoutes(deps: { db: Db; sites: Sites; config: Config; no
 
   const notFound = (c: Context<Env>) => problem(c, "notfound", config);
   const query = (c: Context<Env>) => new URL(c.req.url).searchParams;
-  const numbered = (c: Context<Env>): number | null => {
-    const id = c.req.param("id") ?? "";
-    return /^[0-9]+$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : null;
-  };
 
-  /** The site named in the URL with all the sites, which every site page lists; or null when there is no such site. */
-  async function siteFor(c: Context<Env>): Promise<{ site: Site; all: Site[] } | null> {
-    const id = numbered(c);
-    if (id === null) return null;
-    const all = await sites.list();
-    const site = all.find((s) => s.id === id);
-    return site ? { site, all } : null;
+  /** The site the gate let this person through to, with the sites they may see; or null when it let them through to none. */
+  function siteFor(c: Context<Env>): { site: Site; all: Site[] } | null {
+    const site = c.get("site"), all = c.get("sites");
+    return site && all && c.req.param("id") === String(site.id) ? { site, all } : null;
   }
+  /** The top of a site's pages, as much of it as this person may use. */
+  const head = (c: Context<Env>, site: Site, all: Site[], tab: Tab, link?: (s: Site) => string) => siteHead(site, all, tab, (s) => levelOf(c.get("user"), s.id), link);
 
   const viewOf = (c: Context<Env>, site: Site, now: number): View => {
     const q = query(c);
@@ -93,18 +89,18 @@ export function dashboardRoutes(deps: { db: Db; sites: Sites; config: Config; no
     const now = deps.now();
     // One site after another: each card reads the site's events of today.
     const cards = [];
-    for (const site of await sites.list()) cards.push(await siteCard(db, site, now));
-    return c.html(page({ title: "Sites", user: c.get("user"), config, body: sitesPage(cards) }));
+    for (const site of c.get("sites") ?? []) cards.push(await siteCard(db, site, now));
+    return c.html(page({ title: "Sites", user: c.get("user"), config, body: sitesPage(cards, c.get("user")?.admin === true) }));
   });
 
   app.get("/sites/:id", async (c) => {
-    const found = await siteFor(c);
+    const found = siteFor(c);
     if (!found) return notFound(c);
     const { site, all } = found, now = deps.now();
     const view = viewOf(c, site, now), { p, filters } = view;
     const tz = zoneOf(site);
     // The same period and measure of another site; its filters would name things that site may not have.
-    const head = siteHead(site, all, "overview", (s) => `/sites/${s.id}?${viewQuery(view, { noFilters: true, event: "" })}`);
+    const top = head(c, site, all, "overview", (s) => `/sites/${s.id}?${viewQuery(view, { noFilters: true, event: "" })}`);
 
     const current = periodQuery(p, site.id, filters);
     const before = periodQuery(previous(p), site.id, filters);
@@ -117,10 +113,12 @@ export function dashboardRoutes(deps: { db: Db; sites: Sites; config: Config; no
     const cur = await readStats(db, current, plan);
     if (cur.views === 0 && cur.visitors === 0 && filters.length === 0 && !(await lastEvent(db, site.id))) {
       const added = local(site.createdAt, tz);
-      return wrap(c, site.name, head, sitePage({
+      // The tracking code holds the website id, which is for those who set the site up.
+      const manages = atLeast(c.get("level") ?? null, "manager");
+      return wrap(c, site.name, top, sitePage({
         site, view, now, clock: clock(now, tz), chips: [], tiles: [], right: { active: 0, bars: [] }, note: "", panels: [], props: null, propsUrl: "",
         chart: buildChart(p, view.measure, now, [], []),
-        waiting: { snippet: snippet(site, publicUrlOf(c, config).url), added: longDate(added) },
+        waiting: { snippet: manages ? snippet(site, publicUrlOf(c, config).url) : "", added: longDate(added) },
       }));
     }
     // A period still running is compared with as much of the one before as has gone by of this one.
@@ -141,19 +139,19 @@ export function dashboardRoutes(deps: { db: Db; sites: Sites; config: Config; no
 
     // The properties of the event that was asked for; otherwise those of the most common event, fetched
     // once the page is up so that the page itself stays light.
-    const top = panels.find((pv) => pv.cardId === "events")?.rows[0];
+    const first = panels.find((pv) => pv.cardId === "events")?.rows[0];
     const chosen = view.event ? props(view.event, await readEventProps(db, current, view.event, 10, plan)) : null;
-    if (!view.event && top) top.propsOpen = true;
+    if (!view.event && first) first.propsOpen = true;
 
-    return wrap(c, site.name, head, sitePage({
+    return wrap(c, site.name, top, sitePage({
       site, view, now, clock: clock(now, tz), chips: chips(site, view), tiles: tiles(site, view, cur, prev), right,
       note: compareNote(site, p, now), chart: buildChart(p, view.measure, now, series, prevSeries), panels,
-      props: chosen, propsUrl: !view.event && top ? top.propsUrl : "",
+      props: chosen, propsUrl: !view.event && first ? first.propsUrl : "",
     }));
   });
 
   app.get("/sites/:id/panel", async (c) => {
-    const found = await siteFor(c);
+    const found = siteFor(c);
     if (!found) return notFound(c);
     const { site, all } = found, now = deps.now();
     const q = query(c);
@@ -164,11 +162,11 @@ export function dashboardRoutes(deps: { db: Db; sites: Sites; config: Config; no
     const plan = await planSummary(db, site, periodQuery(view.p, site.id, view.filters), now);
     const pv = await buildPanel(db, site, view, dim, limit, credit, plan);
     if (partial(c)) return c.html(panel(pv));
-    return wrap(c, `${site.name} · ${pv.title}`, siteHead(site, all, "overview"), alone(site, view, now, `p-${pv.cardId}`, pv.title, panel(pv)));
+    return wrap(c, `${site.name} · ${pv.title}`, head(c, site, all, "overview"), alone(site, view, now, `p-${pv.cardId}`, pv.title, panel(pv)));
   });
 
   app.get("/sites/:id/event", async (c) => {
-    const found = await siteFor(c);
+    const found = siteFor(c);
     if (!found) return notFound(c);
     const { site, all } = found, now = deps.now();
     const name = (query(c).get("name") ?? "").slice(0, 200);
@@ -176,20 +174,20 @@ export function dashboardRoutes(deps: { db: Db; sites: Sites; config: Config; no
     const asked = periodQuery(view.p, site.id, view.filters);
     const inside = props(name, name ? await readEventProps(db, asked, name, 10, await planSummary(db, site, asked, now)) : []);
     if (partial(c)) return c.html(inside);
-    return wrap(c, `${site.name} · Event properties`, siteHead(site, all, "overview"), alone(site, { ...view, event: name }, now, "p-props", "Event properties", inside));
+    return wrap(c, `${site.name} · Event properties`, head(c, site, all, "overview"), alone(site, { ...view, event: name }, now, "p-props", "Event properties", inside));
   });
 
   app.get("/sites/:id/realtime", async (c) => {
-    const found = await siteFor(c);
+    const found = siteFor(c);
     if (!found) return notFound(c);
     const view = await realtimeView(db, found.site, deps.now(), credit);
-    return wrap(c, `${found.site.name} · Realtime`, siteHead(found.site, found.all, "realtime"), realtimePage(found.site, view));
+    return wrap(c, `${found.site.name} · Realtime`, head(c, found.site, found.all, "realtime"), realtimePage(found.site, view));
   });
 
   app.get("/sites/:id/realtime/data", async (c) => {
-    const id = numbered(c), site = id === null ? null : await sites.byId(id);
-    if (!site) return notFound(c);
-    return c.html(realtimeData(await realtimeView(db, site, deps.now(), credit)));
+    const found = siteFor(c);
+    if (!found) return notFound(c);
+    return c.html(realtimeData(await realtimeView(db, found.site, deps.now(), credit)));
   });
 
   // Anything else under these paths.

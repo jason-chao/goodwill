@@ -5,16 +5,33 @@
 //   - an emergency secret from the host's settings, for when neither of the others can be used.
 //
 // Whichever way someone came in, they hold a session: a row in the database, found by a fingerprint of a
-// random value in their cookie. Ending a session is deleting its row. Everyone signed in can do everything.
+// random value in their cookie. Ending a session is deleting its row.
+//
+// Who someone is, and what they may see, is read with their session on every request (see people.ts), so
+// that a change made by an administrator applies to the very next thing that person does.
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import * as oauth from "oauth4webapi";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import type { Host } from "./types.ts";
+import type { Host, Statement } from "./types.ts";
+import { claimFirst, forget, isLevel, type By, type Level } from "./people.ts";
 
-export interface User { name: string; csrf: string; sub: string; method: Method; ends: number }
+export interface User {
+  name: string; csrf: string; sub: string; method: Method; ends: number;
+  /** Sees and changes everything. Always so for the emergency way in. */
+  admin: boolean;
+  /** The sites someone who is not an administrator was given, by site id. */
+  access: ReadonlyMap<number, Level>;
+  /** Their number in the list of people; null for the emergency way in, which is not a person. */
+  person: number | null;
+}
 type Method = "service" | "password" | "emergency";
-interface Row { id: string; sub: string; who: string; method: Method; csrf: string; seen: number; exp: number }
+interface Row {
+  id: string; sub: string; who: string; method: Method; csrf: string; seen: number; exp: number;
+  pid: number | null; admin: number | null; plast: number | null; access: string | null; anyAdmin: number | null;
+}
+/** How often, at most, the time someone was last seen is written down. */
+const SEEN_EVERY = 3600;
 
 const SESSION = "gw_s", FLOW = "gw_o", FLOW_SECONDS = 600, HOUR = 3600;
 /** A session ends after this long with nothing done by the person, however long it could otherwise last. */
@@ -40,6 +57,17 @@ async function same(a: string, b: string) {
   for (let i = 0; i < x.length; i++) d |= x.charCodeAt(i) ^ y.charCodeAt(i);
   return d === 0;
 }
+/** What someone was given, as the session's statement returns it: a JSON list of [site, level]. Anything unexpected gives nothing. */
+function granted(json: string | null): Map<number, Level> {
+  const out = new Map<number, Level>();
+  try {
+    for (const pair of JSON.parse(json ?? "[]") as unknown[]) {
+      if (Array.isArray(pair) && Number.isSafeInteger(pair[0]) && isLevel(pair[1])) out.set(pair[0] as number, pair[1]);
+    }
+  } catch { return new Map(); }
+  return out;
+}
+
 /** A name as it may be shown and stored: no control characters, not too long. */
 const clean = (v: unknown) => (typeof v === "string" ? v.replace(/\p{C}/gu, "").trim().slice(0, 80) : "");
 
@@ -76,7 +104,8 @@ export interface Access {
   accounts(): Promise<{ id: number; username: string; created_at: number }[]>;
   /** Adds an account, or gives an existing one a new password (which ends its sessions). Returns what is wrong, if anything. */
   setAccount(username: string, password: string): Promise<string | null>;
-  removeAccount(id: number): Promise<void>;
+  /** Removes an account and the person it was, with what they were given. Returns what is wrong, if anything. */
+  removeAccount(id: number, by: By): Promise<string | null>;
   /** Who is signed in now. */
   people(): Promise<{ sub: string; who: string; method: string; devices: number; seen: number }[]>;
   /** End every session of one person. */
@@ -92,18 +121,28 @@ export function accessOf(host: Host): Access {
   const idOf = async (c: Context) => { const t = getCookie(c, SESSION); return t && t.length <= 100 ? sha(`s:${t}`) : null; };
   const find = async (c: Context) => {
     const id = await idOf(c);
-    const row = id ? await db.first<Row>("select id, sub, who, method, csrf, seen, exp from sessions where id = ?", [id]) : null;
+    // One statement for the session, the person and everything they were given: no request asks more than this to know who is asking.
+    const row = id ? await db.first<Row>(`select s.id, s.sub, s.who, s.method, s.csrf, s.seen, s.exp, p.id as pid, p.admin, p.last_seen as plast,
+        (select json_group_array(json_array(a.site_id, a.level)) from access a where a.sub = s.sub) as access,
+        ${config.firstAdmin ? "(select 1 from people where admin = 1 limit 1)" : "1"} as anyAdmin
+      from sessions s left join people p on p.sub = s.sub where s.id = ?`, [id]) : null;
     if (!row || row.exp <= now() || row.seen + IDLE <= now()) return null;
     // The emergency secret is meant to be set for a short while. Taking it away again ends the sessions it began.
     if (row.method === "emergency" && !config.adminSecret) return null;
     if (row.method === "password" && config.noAccounts) return null;
     return row;
   };
+  /** Records someone as a person, with the name they have now. The emergency way in is not a person. */
+  const record = (sub: string, who: string): Statement[] => [
+    { sql: "insert into people (sub, name, admin, first_seen, last_seen) values (?, ?, 0, ?, ?) on conflict (sub) do update set name = excluded.name, last_seen = excluded.last_seen", params: [sub, who, now(), now()] },
+    ...(config.firstAdmin ? claimFirst(sub, who, now()) : []),
+  ];
   async function begin(c: Context, sub: string, who: string, method: Method, exp: number) {
     const t = token();
     await db.batch([
       { sql: "delete from sessions where exp <= ? or seen <= ?", params: [now(), now() - IDLE] },
       { sql: "insert into sessions (id, sub, who, method, csrf, began, seen, exp) values (?, ?, ?, ?, ?, ?, ?, ?)", params: [await sha(`s:${t}`), sub, who, method, token(), now(), now(), exp] },
+      ...(method === "emergency" ? [] : record(sub, who)),
     ]);
     // Lax, not Strict: after signing in at a service the browser arrives here from another site, and must bring the cookie on the very next page.
     setCookie(c, SESSION, t, { httpOnly: true, sameSite: "Lax", secure: config.secureCookies, path: "/", maxAge: Math.floor(exp - now()) });
@@ -212,9 +251,28 @@ export function accessOf(host: Host): Access {
     async user(c, active = true) {
       const s = await find(c);
       if (!s) return null;
+      const user: User = { name: s.who, csrf: s.csrf, sub: s.sub, method: s.method, ends: s.exp, admin: false, access: new Map(), person: null };
+      const notes: Statement[] = [];
       // Noted at most once a minute, and only when the person did something.
-      if (active && now() - s.seen >= 60) await db.run("update sessions set seen = ? where id = ?", [now(), s.id]);
-      return { name: s.who, csrf: s.csrf, sub: s.sub, method: s.method, ends: s.exp };
+      if (active && now() - s.seen >= 60) notes.push({ sql: "update sessions set seen = ? where id = ?", params: [now(), s.id] });
+      if (s.method === "emergency") {
+        // Whoever holds the emergency secret can do everything, and is not on the list of people.
+        user.admin = true;
+      } else if (s.pid === null || (config.firstAdmin && !s.anyAdmin && s.admin !== 1)) {
+        // Signed in before people were recorded, or there is an administrator's place to take: put right now, then read again.
+        await db.batch(s.pid === null ? record(s.sub, s.who) : claimFirst(s.sub, s.who, now()));
+        const p = await db.first<{ id: number; admin: number }>("select id, admin from people where sub = ?", [s.sub]);
+        user.person = p?.id ?? null;
+        user.admin = p?.admin === 1;
+        user.access = granted(s.access);
+      } else {
+        user.person = s.pid;
+        user.admin = s.admin === 1;
+        user.access = granted(s.access);
+        if (active && now() - (s.plast ?? 0) >= SEEN_EVERY) notes.push({ sql: "update people set last_seen = ? where id = ?", params: [now(), s.pid] });
+      }
+      if (notes.length > 0) await db.batch(notes);
+      return user;
     },
     async methods() {
       const any = !!config.adminSecret || (!config.noAccounts && !!(await db.first("select 1 from users limit 1")));
@@ -261,8 +319,14 @@ export function accessOf(host: Host): Access {
       if (had) await db.run("delete from sessions where sub = ?", [`password:${had.id}`]);
       return null;
     },
-    async removeAccount(id) {
-      await db.batch([{ sql: "delete from sessions where sub = ?", params: [`password:${id}`] }, { sql: "delete from users where id = ?", params: [id] }]);
+    async removeAccount(id, by) {
+      const sub = `password:${id}`;
+      // The last administrator's account stays: without it nobody could put things right from inside.
+      if (await db.first(`select 1 from people where sub = ? and admin = 1 and (select count(*) from people where admin = 1) <= 1`, [sub])) return "That account is the only administrator. Make someone else an administrator first.";
+      // With the account goes the person: a later account could be given the same number, and must not inherit anything.
+      await db.batch([...forget(by, sub, now()), { sql: "delete from sessions where sub = ?", params: [sub] },
+        { sql: "delete from users where id = ? and not exists (select 1 from people where sub = ?)", params: [id, sub] }]);
+      return null;
     },
     people: () => db.all("select sub, max(who) who, max(method) method, count(*) devices, max(seen) seen from sessions where exp > ? and seen > ? group by sub order by seen desc", [now(), now() - IDLE]),
     async end(sub) { await db.run("delete from sessions where sub = ?", [sub]); },

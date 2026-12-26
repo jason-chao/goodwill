@@ -9,6 +9,7 @@ goodwill is a single program with a built-in database. It has no other services 
 - **Private by design.** No cookies. Visitor addresses and user agents are never stored; visitors are counted with a salted hash, and the salt is replaced every day and thrown away.
 - **Custom events with typed properties.** Numbers stay numbers, so they can be totalled and averaged.
 - **You choose what is collected.** Referrer, browser, screen size, language, location detail and more can be switched off for each site.
+- **Each site for its own team.** In the TypeScript edition a person sees only the sites they were given, as a viewer of its figures or a manager of its settings.
 - **A dashboard that stays private.** It listens on its own address, separate from the public endpoint, so it can be kept on a private network.
 
 ## Two editions
@@ -22,6 +23,7 @@ goodwill comes in two editions that live side by side in this repository. They a
 | Managing sites and keys | Command line | Settings page |
 | Location | Built-in country database | What Cloudflare (or your proxy) already knows; a database only on your own server, if you supply one |
 | Network operator, timezone and connection details | Not kept | Kept when the host or a trusted sender provides them |
+| Per-site access (viewers and managers of a site) | No: everyone signed in sees every site | Yes |
 | Install | [go/docs/install.md](go/docs/install.md) | [ts/docs/install.md](ts/docs/install.md) |
 
 The rest of this page describes the Go edition unless it says otherwise.

@@ -6,7 +6,9 @@ import { sitesOf } from "../src/core/sites.ts";
 import { zoned } from "../src/core/time.ts";
 import type { Config, Db, Param, Site } from "../src/core/types.ts";
 import { breakdown, dailyViews, dimensions, eventProps, measures, series, stats, type Query } from "../src/dashboard/query.ts";
-import { dashboardRoutes } from "../src/dashboard/routes.ts";
+import { gate, type Env } from "../src/dashboard/gate.ts";
+import { someone } from "./helpers.ts";
+import { dashboardRoutes, failed } from "../src/dashboard/routes.ts";
 import {
   buildSummaries, clearSummaries, planSummary, readBreakdown, readDailyViews, readEventProps, readMeasures, readMeasuresUntil, readSeries, readStats, readStatsUntil,
 } from "../src/dashboard/summary.ts";
@@ -341,8 +343,11 @@ describe("daily summaries", () => {
 
 describe("pages with daily summaries", () => {
   function appFor(db: Db, sites: ReturnType<typeof sitesOf>, now: number) {
-    const app = new Hono<{ Variables: { user: { name: string; csrf: string } } }>();
-    app.route("/", dashboardRoutes({ db, sites, config, now: () => now }));
+    const app = new Hono<Env>();
+    app.onError((e, c) => failed(e, c, config));
+    app.use("*", async (c, next) => { c.set("user", someone()); await next(); });
+    app.use("*", gate({ sites, config }));
+    app.route("/", dashboardRoutes({ db, config, now: () => now }));
     return (path: string, headers: Record<string, string> = {}) => app.request(`http://dash.example.com${path}`, { headers });
   }
   const paths = ["/", "/sites/1?period=custom&from=2026-03-27&to=2026-03-31", "/sites/1?period=30d", "/sites/1?period=12m",

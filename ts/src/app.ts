@@ -2,19 +2,21 @@
 // the dashboard and the settings pages.
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { accessOf, type User } from "./core/access.ts";
+import { accessOf } from "./core/access.ts";
+import { peopleOf } from "./core/people.ts";
 import { identityOf } from "./core/identity.ts";
 import { ingestRoutes } from "./core/ingest.ts";
 import { sitesOf } from "./core/sites.ts";
 import type { Host } from "./core/types.ts";
+import { gate, type Env } from "./dashboard/gate.ts";
 import { DASHBOARD_HEADERS, dashboardRoutes, failed, problem } from "./dashboard/routes.ts";
 import { settingsRoutes, signInPage } from "./dashboard/settings.ts";
 import { THEME_COOKIE, themed } from "./dashboard/views.ts";
 
 export function createApp(host: Host) {
   const { db, config } = host, now = () => host.now();
-  const sites = sitesOf(db, now), access = accessOf(host);
-  const app = new Hono<{ Variables: { user: User } }>();
+  const sites = sitesOf(db, now), access = accessOf(host), people = peopleOf(db, now);
+  const app = new Hono<Env>();
 
   // The public endpoints answer programs, in a word or two; everything else answers a person, with a page.
   const forPrograms = (path: string) => path.startsWith("/api/");
@@ -84,7 +86,9 @@ export function createApp(host: Host) {
     c.set("user", user);
     await next();
   });
-  app.route("/", settingsRoutes({ db, sites, access, config, now }));
-  app.route("/", dashboardRoutes({ db, sites, config, now }));
+  // And only for what that person may have: decided here, once, for every address below.
+  app.use("*", gate({ sites, config }));
+  app.route("/", settingsRoutes({ db, sites, access, people, config, now }));
+  app.route("/", dashboardRoutes({ db, config, now }));
   return app;
 }

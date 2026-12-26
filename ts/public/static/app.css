@@ -283,11 +283,13 @@ pre.code{margin:0;background:var(--ground2);padding:10px 12px;white-space:pre-wr
 .error{border-left:6px solid var(--err);padding:5px 0 5px 12px;color:var(--err);font-weight:600;margin:0 0 14px}
 
 footer.foot{margin-top:40px;padding-top:12px;padding-bottom:12px;color:var(--dim);font-size:13px}
-footer.foot div{border-top:1px solid var(--line);padding-top:10px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+footer.foot div{border-top:1px solid var(--line);padding-top:10px;display:flex;justify-content:space-between;align-items:baseline;gap:0 16px;flex-wrap:wrap}
 footer.foot .themes{display:flex;gap:14px;align-items:baseline;margin:0}
 footer.foot .themes .pivot{gap:14px}
-footer.foot .themes button{font:inherit;cursor:pointer;min-height:24px}
-@media (max-width:700px){footer.foot .themes button{min-height:40px}}
+footer.foot .themes button{font:inherit;cursor:pointer;padding:4px 0}
+@media (max-width:700px){footer.foot .themes button{padding:11px 0}}
+/* The name is already at the top, beside Sign out. Only where the top bar has no room for it is it said here. */
+footer.foot .me{display:none}
 
 @media (max-width:899px){
   .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -311,6 +313,7 @@ footer.foot .themes button{font:inherit;cursor:pointer;min-height:24px}
   .top nav{gap:18px}
   .top nav a{padding:10px 0}
   .top .who{display:none}
+  footer.foot .me{display:inline;order:3;width:100%}
   .pivot{margin-right:-16px;padding-right:16px}
   .pivot>*{padding:10px 0}
   .brand{padding:8px 0}
@@ -467,7 +470,8 @@ fieldset:has(.days:checked) .ifdays{display:grid}
 .signin .stripes i:nth-child(2){background:#d9301f}
 .signin .stripes i:nth-child(3){background:#ffd400}
 .cols{min-width:0}
-.tablescroll{overflow-x:auto}
+/* Positioned, so that a word kept only for screen readers inside a wide table scrolls with it and cannot widen the page. */
+.tablescroll{overflow-x:auto;position:relative}
 .account{margin-top:12px}
 .sec .help{margin-bottom:0}
 p.saved{margin:0 0 16px}
@@ -478,3 +482,56 @@ h3.gap{margin-top:22px}
 .sec .status{margin-top:14px}
 .ask b{margin-right:10px}
 .savebar,.error{scroll-margin-top:16px}
+
+/* people and what each may see */
+.settab{margin-top:18px}
+.narrow{max-width:560px}
+/* A choice among a few words: real radio buttons, the chosen one in full ink. */
+.choice{display:flex;gap:16px;border:0;padding:0;margin:0;min-width:0}
+.choice label{cursor:pointer;color:var(--dim);text-transform:lowercase}
+.choice label:hover{color:var(--ink)}
+.choice input{position:absolute;opacity:0;width:1px;height:1px}
+.choice input:checked+span{color:var(--ink);font-weight:600}
+.choice input:focus-visible+span{outline:2px solid var(--blue);outline-offset:3px}
+.access td,.access th{padding-top:9px;padding-bottom:9px}
+.access tbody tr:first-child td{border-top:0}
+.access td.nm{font-size:18px;font-weight:300}
+.access td.nm small{font-size:13px}
+.access .sub,.log .sub{color:var(--dim)}
+.access td.r{text-align:right}
+.access td.r .choice{justify-content:flex-end}
+.sec>h2+form .tablescroll,.sec>h2+.tablescroll{margin-top:-12px}
+/* Whether someone is an administrator: blue when they are. */
+.block.adm{background:var(--blue);color:var(--on-blue);padding:14px 16px;display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin-bottom:22px}
+.block.adm.off{background:var(--neutral);color:var(--on-neutral)}
+.block.adm b{font-size:22px;font-weight:300;text-transform:lowercase}
+.block.adm .choice label{color:inherit;opacity:.7}
+.block.adm .choice label:has(input:checked){opacity:1}
+.block.adm .choice input:checked+span{color:inherit}
+.block.adm .choice input:focus-visible+span{outline-color:currentColor}
+.log{list-style:none;margin:-12px 0 0;padding:0}
+.log li{display:flex;gap:6px 20px;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid var(--line)}
+.log time{color:var(--dim);min-width:120px}
+.addrow{display:flex;gap:12px 16px;align-items:end;flex-wrap:wrap;margin-top:14px}
+.addrow .field{margin:0;flex:0 1 280px}
+.addrow .choice{padding-bottom:9px}
+.addrow .saved{padding-bottom:9px}
+.none{max-width:560px;padding:8vh 0 12vh}
+.none p{font-size:20px;font-weight:300}
+.crumbs{margin:14px 0 0}
+.crumb{color:var(--dim);text-decoration:none;text-transform:lowercase}
+.huge.name{margin-top:2px;text-transform:none}
+.since{color:var(--dim);margin:-8px 0 20px}
+.sec.tight{padding-bottom:16px}
+.savep{margin:0 0 30px}
+@media (max-width:700px){
+  .choice label{padding:9px 0}
+  .access thead{display:none}
+  .access tr{display:grid;padding:8px 0;border-bottom:1px solid var(--line)}
+  .access td{padding:0;border:0;display:block}
+  .access td.r{text-align:left}
+  .access td.r .choice{justify-content:flex-start}
+  .block.adm{flex-direction:column;gap:4px}
+  .log time{min-width:0;width:100%}
+  .addrow .choice{padding-bottom:0}
+}

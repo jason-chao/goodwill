@@ -11,8 +11,10 @@ afterAll(() => { p.close(); });
 beforeEach(() => { Object.assign(p, { claims: {}, refuse: false, wrongKey: false, down: false }); vi.spyOn(console, "error").mockImplementation(() => {}); });
 
 const SITE = "https://stats.example.com", SECRET = "emergency-secret-for-tests";
-function make(opts: { service?: boolean; adminSecret?: string | null } = {}) {
+// Unless a test says otherwise, whoever signs in first is the administrator: most of what follows is about signing in, not about who may see what.
+function make(opts: { service?: boolean; adminSecret?: string | null; firstAdmin?: boolean } = {}) {
   const t = testHost({ config: {
+    firstAdmin: opts.firstAdmin ?? true,
     publicUrl: SITE, secureCookies: true, adminSecret: opts.adminSecret === null ? undefined : opts.adminSecret ?? SECRET,
     oidc: opts.service ? { issuer: p.issuer, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, name: "Test Sign-in" } : undefined,
   } });
@@ -127,7 +129,7 @@ describe("the emergency secret", () => {
     const home = await w.go("/");
     expect(home.status).toBe(200);
     expect(await home.text()).toContain("admin (emergency access)");
-    expect(await (await w.go("/settings")).text()).toContain("Emergency access is switched on");
+    expect(await (await w.go("/settings/signin")).text()).toContain("Emergency access is switched on");
     w.state.now += 3601;
     expect((await w.go("/")).status).toBe(303);
     w.state.now -= 3601;
@@ -201,7 +203,7 @@ describe("settings", () => {
     for (const want of ["<title>Shop · Setup and settings · goodwill</title>", '<a href="/sites/1/setup" aria-current="true">Shop</a>', '<a href="/sites/2/setup">Other</a>',
       '<a href="/sites/1/setup" aria-current="page">Setup and settings</a>',
       // The sections, in the order of the rail that leads to them.
-      '<a href="#tracking" class="cur">Tracking code</a>', '<a href="#events">Custom events</a>', '<a href="#details">Site details</a>', '<a href="#privacy">Privacy</a>',
+      '<a href="#people" class="cur">People</a>', '<a href="#tracking">Tracking code</a>', '<a href="#events">Custom events</a>', '<a href="#details">Site details</a>', '<a href="#privacy">Privacy</a>',
       '<a href="#collected">Collected</a>', '<a href="#rules">Addresses and paths</a>', '<a href="#key">Ingest key</a>',
       "every page of shop.example.com", `&lt;script defer src=&quot;${SITE}/script.js&quot; data-website-id=&quot;${site.publicId}&quot;&gt;&lt;/script&gt;`,
       'data-copy="snippet" hidden>Copy</button>', "No events have arrived yet.", '<a class="btn ghost small" href="/sites/1/setup">Check again</a>',
@@ -265,11 +267,11 @@ describe("settings", () => {
     // The button that does the thing is inside a <details>: it cannot be reached before the question has been opened.
     const ask = (button: string, kind: string, question: string, yes: string) =>
       `<details class="ask"><summary class="btn ${kind}"><span class="q">${button}</span><span class="x">Cancel</span></summary><b>${question}</b><button class="btn danger solid small" type="submit">${yes}</button></details></form>`;
-    const settings = await (await w.go("/settings")).text();
+    const settings = await (await w.go("/settings/signin")).text();
     expect(settings).toContain(`<form method="post" action="/settings/people/end"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="sub" value="emergency:admin">`
       + ask("Sign out", "danger small", "End all of admin (emergency access)&#39;s sessions? They will have to sign in again.", "End sessions"));
     expect(settings).toMatch(new RegExp(`<form method="post" action="/settings/accounts/\\d+/remove"><input type="hidden" name="csrf" value="${csrf}">`
-      + ask("Remove", "danger small", "Remove the account ada\\? It is signed out everywhere\\.", "Remove account").replaceAll("(", "\\(").replaceAll(")", "\\)")));
+      + ask("Remove", "danger small", "Remove the account ada\\? It is signed out everywhere and loses its access\\.", "Remove account").replaceAll("(", "\\(").replaceAll(")", "\\)")));
     expect(settings.match(/<details class="ask">/g)).toHaveLength(2);
     // Issuing the first key undoes nothing, so it is one step; replacing or removing a key is two.
     let page = await (await w.go("/sites/1/setup")).text();
@@ -287,15 +289,16 @@ describe("settings", () => {
     const csrf = await w.csrf();
     await w.go("/settings/sites", { form: { csrf, name: "Shop", domains: "shop.example.com www.example.org", timezone: "Europe/London" } });
     const site = (await w.sites.byId(1))!;
-    const page = await (await w.go("/settings")).text();
-    for (const want of ['<h1 class="huge">Settings</h1>', '<td class="nm"><a href="/sites/1">Shop</a></td>',
+    const page = await (await w.go("/settings")).text() + await (await w.go("/settings/signin")).text();
+    for (const want of ['<h1 class="huge">Settings</h1>', '<nav class="pivot sub" aria-label="Settings"><a href="/settings" aria-current="page">Sites</a><a href="/settings/people">People</a><a href="/settings/signin">Signing in</a></nav>',
+      '<a href="/settings">Sites</a><a href="/settings/people">People</a><a href="/settings/signin" aria-current="page">Signing in</a>', '<td class="nm"><a href="/sites/1">Shop</a></td>',
       `<td class="id"><span class="mono" id="id-1">${site.publicId}</span> <button type="button" class="btn ghost small" data-copy="id-1" hidden aria-label="Copy website id of Shop">Copy</button></td>`,
       '<td class="dom" data-l="Domains">shop.example.com, www.example.org</td><td class="tz" data-l="Timezone">Europe/London</td><td data-l="Ingest key">none</td>',
-      '<a href="/sites/1/setup">Setup and settings<span class="sr"> of Shop</span></a>', '<section class="sec" id="add">', '<select id="new-tz" name="timezone" required><option selected>UTC</option>',
-      "People sign in with Test Sign-in, which decides who may enter.", "Emergency access is switched on", "Accounts kept here", "Signed in now", "Sign out ends all of that person's sessions."]) expect(page, want).toContain(want);
+      '<a href="/sites/1/setup">Setup and settings<span class="sr"> of Shop</span></a>', '<section class="sec last narrow" id="add">', '<select id="new-tz" name="timezone" required><option selected>UTC</option>',
+      "People sign in with Test Sign-in, which decides who may enter.", "Emergency access is switched on", "Accounts kept here", "Signed in now"]) expect(page, want).toContain(want);
     expect(page).toMatch(/<b>admin \(emergency access\)<\/b> <span class="sub">emergency, 1 session, last active \d+ [A-Z][a-z]{2} \d{4} \d\d:\d\d UTC<\/span>/);
     w.host.config.noAccounts = true;
-    expect(await (await w.go("/settings")).text()).not.toContain("Accounts kept here");
+    expect(await (await w.go("/settings/signin")).text()).not.toContain("Accounts kept here");
   });
 
   it("refuses a form that did not come from its own pages", async () => {
@@ -309,7 +312,7 @@ describe("settings", () => {
   });
 
   it("keeps accounts with passwords, and signs them out when the password changes or they are removed", async () => {
-    const w = make(); await w.emergency();
+    const w = make({ firstAdmin: false }); await w.emergency();
     const csrf = await w.csrf();
     expect((await w.go("/settings/accounts", { form: { csrf, username: "ada", password: "short" } })).status).toBe(400);
     expect((await w.go("/settings/accounts", { form: { csrf, username: "Not A Name", password: "long enough password" } })).status).toBe(400);
@@ -328,7 +331,7 @@ describe("settings", () => {
     expect((await as("/signin", { username: "ada", password: "wrong password!" })).status).toBe(401);
     expect((await as("/signin", { username: "ADA", password: "long enough password" })).status).toBe(303);
     expect(await (await as("/")).text()).toContain("ada");
-    expect(await (await w.go("/settings")).text()).toContain("password, 1 session");
+    expect(await (await w.go("/settings/signin")).text()).toContain("password, 1 session");
     await w.go("/settings/accounts", { form: { csrf, username: "ada", password: "another long password" } });
     expect((await as("/")).status).toBe(303);
     expect((await as("/signin", { username: "ada", password: "another long password" })).status).toBe(303);
@@ -343,7 +346,7 @@ describe("settings", () => {
     const csrf = await w.csrf();
     await w.go("/settings/accounts", { form: { csrf, username: "ada", password: "long enough password" } });
     w.host.config.noAccounts = true;
-    expect(await (await w.go("/settings")).text()).not.toContain("Accounts kept here");
+    expect(await (await w.go("/settings/signin")).text()).not.toContain("Accounts kept here");
     expect((await w.go("/settings/accounts", { form: { csrf, username: "bob", password: "long enough password" } })).status).toBe(400);
     expect((await w.db.all("select 1 from users")).length).toBe(1);
     await w.go("/signout", { form: { csrf } });

@@ -77,6 +77,8 @@ export interface Config {
   publicUrl?: string;
   /** An emergency way in: with this set, "admin" can sign in with it as the password. */
   adminSecret?: string;
+  /** While nobody is an administrator, the next person to sign in becomes one. Off unless asked for. */
+  firstAdmin?: boolean;
   /** Switches off accounts kept here (username and password), for an installation where a sign-in service is the only way in. */
   noAccounts?: boolean;
   oidc?: { issuer: string; clientId: string; clientSecret: string; name: string };

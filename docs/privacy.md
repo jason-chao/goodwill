@@ -93,6 +93,23 @@ A change takes effect when the current interval ends. `<n>d` intervals are count
 
 A visit is a run of events from one visitor with no gap longer than 30 minutes. Open visits are kept in memory, keyed by visitor hash. On shutdown they are saved to the database, as hashes and visit IDs only, so that a restart does not split them.
 
+## The people who use the dashboard
+
+The TypeScript edition keeps a list of the people who have signed in to its dashboard, so that each can be given the sites they may see. For each person it holds:
+
+| | Example |
+|---|---|
+| Their name, as the sign-in service or their account gives it | `Sam Carter` |
+| How the way they signed in identifies them: the sign-in service's identifier for them, or the number of their account here | `service:4f2a…`, `password:3` |
+| When they first signed in, and when they were last seen (noted at most once an hour) | |
+| Whether they are an administrator, and which sites they were given, at which level | `manager` of `Docs` |
+
+It also keeps a log of every change to who may see what: when, who made it, about whom, and what changed. Names are written into the log as text, so the log still reads after a person has been removed; it is not emptied by the program.
+
+To remove a person, an administrator opens **Settings → People**, the person's name, and "Remove". That deletes their row, everything they were given and their sessions. The lines of the log that name them stay; to remove those as well, delete them from the `access_log` table in the database. None of this has anything to do with the visitors of your sites, about whom nothing of the kind is kept.
+
+The Go edition keeps only its accounts: a username and a password hash.
+
 ## Things goodwill cannot do for you
 
 - **Your reverse proxy sees every address.** If it keeps access logs, turn them off for the analytics site or strip the addresses.

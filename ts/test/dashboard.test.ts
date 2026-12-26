@@ -12,7 +12,9 @@ import {
   type Measure, type Period, type View,
 } from "../src/dashboard/period.ts";
 import { measures } from "../src/dashboard/query.ts";
-import { dashboardRoutes } from "../src/dashboard/routes.ts";
+import { gate, type Env } from "../src/dashboard/gate.ts";
+import { someone } from "./helpers.ts";
+import { DASHBOARD_HEADERS, dashboardRoutes, failed } from "../src/dashboard/routes.ts";
 import { page } from "../src/dashboard/views.ts";
 
 const at = (iso: string) => Date.parse(iso) / 1000;
@@ -49,9 +51,13 @@ async function setup(config: Partial<Config> = {
   await ev(2, "A", "1", "/pricing", { name: "signup", props: JSON.stringify({ plan: "<b>pro</b>", seats: 3 }) });
   await ev(1, "B", "2", "/<script>alert(1)</script>", { channel: "direct", country: null });
 
-  const app = new Hono<{ Variables: { user: { name: string; csrf: string } } }>();
-  app.use("*", async (c, next) => { c.set("user", { name: "admin <a>", csrf: "token-123" }); await next(); });
-  app.route("/", dashboardRoutes({ db, sites, config: { ...baseConfig, ...config }, now: () => NOW }));
+  const app = new Hono<Env>();
+  // As the whole program does around these routes: its headers on every answer, its page for a failure, someone signed in, and the gate.
+  app.use("*", async (c, next) => { await next(); for (const [k, v] of Object.entries(DASHBOARD_HEADERS)) c.res.headers.set(k, v); });
+  app.onError((e, c) => failed(e, c, { ...baseConfig, ...config }));
+  app.use("*", async (c, next) => { c.set("user", someone("admin <a>")); await next(); });
+  app.use("*", gate({ sites, config: { ...baseConfig, ...config } }));
+  app.route("/", dashboardRoutes({ db, config: { ...baseConfig, ...config }, now: () => NOW }));
   const get = (path: string, headers: Record<string, string> = {}) => app.request(`http://dash.example.com${path}`, { headers });
   const body = async (path: string) => {
     const r = await get(path);
@@ -87,7 +93,7 @@ describe("dashboard pages", () => {
     // The layout: who is signed in, a way to the settings, and a sign-out form that carries the session's token.
     has(page, 'href="/static/app.css?v=test"', 'src="/static/app.js?v=test"', 'src="/static/vendor/htmx.min.js"', "<span>goodwill test</span>",
       '<form method="post" action="/signout"><input type="hidden" name="csrf" value="token-123">', '<a href="/settings">Settings</a>',
-      '<span class="who">admin &lt;a&gt;</span>', "<span>Signed in as admin &lt;a&gt;</span>");
+      '<span class="who">admin &lt;a&gt;</span>', '<span class="me">Signed in as admin &lt;a&gt;</span>');
     // Nothing is loaded that the content policy would refuse: no script in the page itself, no chart library.
     expect(page).not.toMatch(/<script(?![^>]* src="\/static\/)/);
     expect(page).not.toContain("uplot");
@@ -95,12 +101,23 @@ describe("dashboard pages", () => {
 
   it("says where to add a site when there is none", async () => {
     const db = openDb(":memory:");
-    const app = new Hono<{ Variables: { user: { name: string; csrf: string } } }>();
-    app.route("/", dashboardRoutes({ db, sites: sitesOf(db, () => NOW), config: baseConfig, now: () => NOW }));
-    const page = await (await app.request("/")).text();
-    has(page, "No sites yet", 'href="/settings#add"');
-    // Without a signed-in person the layout shows no sign-out form.
-    expect(page).not.toContain("/signout");
+    const app = new Hono<Env>();
+    let user = someone();
+    app.use("*", async (c, next) => { c.set("user", user); await next(); });
+    app.use("*", gate({ sites: sitesOf(db, () => NOW), config: baseConfig }));
+    app.route("/", dashboardRoutes({ db, config: baseConfig, now: () => NOW }));
+    let page = await (await app.request("/")).text();
+    has(page, "No sites yet", 'href="/settings#add"', '<a href="/settings">Settings</a>');
+    // Someone who has been given nothing is told whom to ask, and shown no way to add or to settings.
+    user = someone("Jo Lindqvist", {});
+    page = await (await app.request("/")).text();
+    has(page, '<div class="none"><h1 class="huge">No sites yet</h1><p>Ask an administrator for access.</p></div>', '<span class="who">Jo Lindqvist</span>');
+    for (const absent of ["/settings", "Add a site"]) expect(page, absent).not.toContain(absent);
+    // Should a request ever arrive here with nobody signed in, it is given nothing, and the layout shows no sign-out form.
+    user = undefined as never;
+    const nobody = await app.request("/");
+    expect(nobody.status).toBe(404);
+    expect(await nobody.text()).not.toContain("/signout");
   });
 
   it("shows a site: sites and sections, period, tiles, panels", async () => {

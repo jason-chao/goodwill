@@ -1,6 +1,6 @@
 {
   "name": "goodwill",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Privacy-focused web analytics. This edition runs on Cloudflare Workers or on your own server.",

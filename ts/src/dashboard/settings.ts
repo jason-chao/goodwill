@@ -1,15 +1,18 @@
-// Signing in, a site's "Setup and settings" page, and the installation's settings: sites, accounts, and
-// who is signed in. In this edition these replace the command line, which a hosted installation does not have.
+// Signing in, a site's "Setup and settings" page, and the installation's settings: sites, people and
+// what each may see, accounts, and who is signed in. Who may open which of these is decided in gate.ts,
+// before anything here runs. In this edition these replace the command line, which a hosted installation does not have.
 import { Hono, type Context } from "hono";
 import { html, raw } from "hono/html";
-import type { Access, User } from "../core/access.ts";
+import type { Access } from "../core/access.ts";
+import { isLevel, LEVELS, levelOf, type Change, type Level, type People, type Person } from "../core/people.ts";
+import type { Env } from "./gate.ts";
 import { MIN_PASSWORD } from "../core/access.ts";
 import type { Sites } from "../core/sites.ts";
 import type { Config, Db, Site } from "../core/types.ts";
 import { local, validTimezone } from "../core/time.ts";
 import { clearSummaries } from "./summary.ts";
 import { lastEvent } from "./query.ts";
-import { clock, longDate, zoneOf } from "./period.ts";
+import { clock, longDate, shortDate, zoneOf } from "./period.ts";
 import { problem, publicUrlOf } from "./routes.ts";
 import { copyButton, page, siteHead, snippet, type Markup } from "./views.ts";
 
@@ -87,23 +90,33 @@ function ago(ts: number, now: number, tz: string): string {
  */
 const ask = (button: string, kind: string, question: string, yes: string) => html`<details class="ask"><summary class="btn ${kind}"><span class="q">${button}</span><span class="x">Cancel</span></summary><b>${question}</b><button class="btn danger solid small" type="submit">${yes}</button></details>`;
 
-interface Note { ok?: string; error?: string; key?: string; saved?: boolean }
-type Ctx = Context<{ Variables: { user: User } }>;
+interface Note { ok?: string; error?: string; key?: string; saved?: boolean; people?: boolean }
+type Ctx = Context<Env>;
+type User = Env["Variables"]["user"];
 
-export function settingsRoutes(deps: { db: Db; sites: Sites; access: Access; config: Config; now(): number }): Hono<{ Variables: { user: User } }> {
-  const { db, sites, access, config } = deps;
-  const app = new Hono<{ Variables: { user: User } }>();
+export function settingsRoutes(deps: { db: Db; sites: Sites; access: Access; people: People; config: Config; now(): number }): Hono<Env> {
+  const { db, sites, access, people, config } = deps;
+  const app = new Hono<Env>();
   const csrf = (u: User) => html`<input type="hidden" name="csrf" value="${u.csrf}">`;
 
-  async function overview(c: Ctx, note: Note = {}, status: 200 | 400 = 200) {
-    const user = c.get("user");
-    const all = await sites.list(), accounts = config.noAccounts ? [] : await access.accounts(), people = await access.people();
-    return c.html(page({
-      title: "Settings", user, config,
-      body: html`<h1 class="huge">Settings</h1>
+  // ---- The installation's settings: three pages under one heading, each with its own address ----
+
+  type SettingsTab = "sites" | "people" | "signin";
+  const TABS: [SettingsTab, string, string][] = [["sites", "/settings", "Sites"], ["people", "/settings/people", "People"], ["signin", "/settings/signin", "Signing in"]];
+  const settingsPage = (c: Ctx, tab: SettingsTab, note: Note, status: 200 | 400, body: Markup) => c.html(page({
+    title: `Settings · ${TABS.find((t) => t[0] === tab)![2]}`, user: c.get("user"), config,
+    body: html`<h1 class="huge">Settings</h1>
+<nav class="pivot sub" aria-label="Settings">${TABS.map(([t, at, label]) => html`<a href="${at}"${t === tab ? raw(' aria-current="page"') : ""}>${label}</a>`)}</nav>
+<div class="rule"></div>
+<div class="settab">
 ${note.error ? html`<p class="error" role="alert">${note.error}</p>` : ""}${note.ok ? html`<p class="saved" role="status"><i></i>${note.ok}</p>` : ""}
-<section class="sec" id="sites">
-  <h2>Sites</h2>
+${body}
+</div>`,
+  }), status);
+
+  async function overview(c: Ctx, note: Note = {}, status: 200 | 400 = 200) {
+    const user = c.get("user"), all = await sites.list();
+    return settingsPage(c, "sites", note, status, html`<section class="sec" id="sites">
   ${all.length === 0 ? html`<p class="empty">No sites yet. Add the first one below.</p>` : html`<div class="tablescroll"><table class="sitestable">
     <thead><tr><th scope="col">Name</th><th scope="col">Website id</th><th scope="col">Domains</th><th scope="col">Timezone</th><th scope="col">Ingest key</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
     <tbody>${all.map((s) => html`<tr><td class="nm"><a href="/sites/${s.id}">${s.name}</a></td>
@@ -112,29 +125,31 @@ ${note.error ? html`<p class="error" role="alert">${note.error}</p>` : ""}${note
       <td class="r"><a href="/sites/${s.id}/setup">Setup and settings<span class="sr"> of ${s.name}</span></a></td></tr>`)}</tbody>
   </table></div>`}
 </section>
-<div class="two">
-  <section class="sec" id="add">
-    <h2>Add a site</h2>
-    <form method="post" action="/settings/sites">
-      ${csrf(user)}
-      <label class="field"><span>Name</span><input type="text" name="name" required maxlength="100"></label>
-      <label class="field"><span>Domains it may be used on <small>separated by spaces; leave empty for any</small></span><input type="text" name="domains" placeholder="example.com"></label>
-      <label class="field"><span>Timezone <small>its days are counted in this</small></span>${zoneSelect("new-tz", "UTC")}</label>
-      <button class="btn" type="submit">Add site</button>
-    </form>
-  </section>
-  <section class="sec" id="signing-in">
-    <h2>Signing in</h2>
+<section class="sec last narrow" id="add">
+  <h2>Add a site</h2>
+  <form method="post" action="/settings/sites">
+    ${csrf(user)}
+    <label class="field"><span>Name</span><input type="text" name="name" required maxlength="100"></label>
+    <label class="field"><span>Domains it may be used on <small>separated by spaces; leave empty for any</small></span><input type="text" name="domains" placeholder="example.com"></label>
+    <label class="field"><span>Timezone <small>its days are counted in this</small></span>${zoneSelect("new-tz", "UTC")}</label>
+    <button class="btn" type="submit">Add site</button>
+  </form>
+</section>`);
+  }
+
+  async function signInTab(c: Ctx, note: Note = {}, status: 200 | 400 = 200) {
+    const user = c.get("user"), accounts = config.noAccounts ? [] : await access.accounts(), sessions = await access.people();
+    return settingsPage(c, "signin", note, status, html`<section class="sec last narrow" id="signing-in">
     <p>${config.oidc ? html`People sign in with ${config.oidc.name}, which decides who may enter.` : "No sign-in service is set up."}
-    ${config.adminSecret ? html` <b>Emergency access is switched on</b>: anyone holding the emergency secret can sign in as “admin”. Remove the secret from the host's settings when it is no longer needed.` : ""}</p>
+    ${config.adminSecret ? html` <b>Emergency access is switched on</b>: anyone holding the emergency secret can sign in as “admin”, an administrator. Remove the secret from the host's settings when it is no longer needed.` : ""}</p>
     ${config.noAccounts ? "" : html`<h3>Accounts kept here</h3>
     <ul class="people">
       ${accounts.length === 0 ? html`<li><span class="sub">None.</span></li>` : accounts.map((a) => html`<li><span><b>${a.username}</b> <span class="sub">added ${when(a.created_at)} UTC</span></span>
-        <form method="post" action="/settings/accounts/${a.id}/remove">${csrf(user)}${ask("Remove", "danger small", `Remove the account ${a.username}? It is signed out everywhere.`, "Remove account")}</form></li>`)}
+        <form method="post" action="/settings/accounts/${a.id}/remove">${csrf(user)}${ask("Remove", "danger small", `Remove the account ${a.username}? It is signed out everywhere and loses its access.`, "Remove account")}</form></li>`)}
     </ul>
     <form class="account" method="post" action="/settings/accounts" autocomplete="off">
       ${csrf(user)}
-      <p class="help">Add an account, or give an existing one a new password (which signs it out everywhere).</p>
+      <p class="help">Add an account, or give an existing one a new password (which signs it out everywhere). A new account sees no sites until it has signed in once and been given some.</p>
       <div class="g2">
         <label class="field"><span>Username</span><input type="text" name="username" required maxlength="40" autocomplete="off"></label>
         <label class="field"><span>Password <small>at least ${MIN_PASSWORD} characters</small></span><input type="password" name="password" required minlength="${MIN_PASSWORD}" autocomplete="new-password"></label>
@@ -143,12 +158,65 @@ ${note.error ? html`<p class="error" role="alert">${note.error}</p>` : ""}${note
     </form>`}
     <h3${config.noAccounts ? "" : raw(' class="gap"')}>Signed in now</h3>
     <ul class="people">
-      ${people.map((p) => html`<li><span><b>${p.who}</b> <span class="sub">${p.method === "service" ? "sign-in service" : p.method}, ${p.devices} ${p.devices === 1 ? "session" : "sessions"}, last active ${when(p.seen)} UTC</span></span>
+      ${sessions.map((p) => html`<li><span><b>${p.who}</b> <span class="sub">${p.method === "service" ? "sign-in service" : p.method}, ${p.devices} ${p.devices === 1 ? "session" : "sessions"}, last active ${when(p.seen)} UTC</span></span>
         <form method="post" action="/settings/people/end">${csrf(user)}<input type="hidden" name="sub" value="${p.sub}">${ask("Sign out", "danger small", `End all of ${p.who}'s sessions? They will have to sign in again.`, "End sessions")}</form></li>`)}
     </ul>
-    <p class="help">Sign out ends all of that person's sessions.</p>
-  </section>
-</div>`,
+  </section>`);
+  }
+
+  /** "today 16:02", "yesterday", "21 Dec", and with its year once that is not this one. In UTC, as the settings pages have no site. */
+  function seen(ts: number): string {
+    const now = deps.now(), then = local(ts, "UTC"), today = local(now, "UTC"), before = local(now - 86400, "UTC");
+    const same = (a: typeof then, b: typeof then) => a.y === b.y && a.m === b.m && a.d === b.d;
+    if (same(then, today)) return `today ${clock(ts, "UTC")}`;
+    if (same(then, before)) return "yesterday";
+    return then.y === today.y ? shortDate(then) : longDate(then);
+  }
+  /** One change in the log. The person's name is left out on their own page. */
+  const changeLine = (ch: Change, named: boolean) => html`<li><time>${shortDate(local(ch.at, "UTC"))} ${clock(ch.at, "UTC")}</time><span>${named ? `${ch.name}: ` : ""}${ch.what}</span>${ch.byName ? html`<span class="sub">by ${ch.byName}</span>` : ""}</li>`;
+  const changeList = (list: Change[], named: boolean) => (list.length === 0 ? "" : html`<section class="sec"><h2>Changes</h2><ul class="log">${list.map((ch) => changeLine(ch, named))}</ul></section>`);
+  /** The choice of what someone is to a site: real radio buttons, shown as words. name is what a screen reader is told the choice is about. */
+  const choice = (field: string, about: string, options: readonly string[], chosen: string) => html`<fieldset class="choice"><legend class="sr">${about}</legend>${options.map((o) => html`<label><input type="radio" name="${field}" value="${o}"${o === chosen ? raw(" checked") : ""}><span>${o}</span></label>`)}</fieldset>`;
+  const GIVEN = ["none", ...LEVELS] as const;
+
+  async function peopleTab(c: Ctx, note: Note = {}, status: 200 | 400 = 200) {
+    const all = await people.list(), names = new Map((await sites.list()).map((s) => [s.id, s.name]));
+    const given = (p: Person) => {
+      if (p.admin) return "administrator";
+      const mine = [...p.access].filter(([id]) => names.has(id)).sort((a, b) => a[0] - b[0]);
+      if (mine.length === 0) return html`<span class="sub">none</span>`;
+      return mine.map(([id, level], i) => html`${i > 0 ? " · " : ""}${names.get(id)!}${level === "manager" ? html` <span class="sub">manager</span>` : ""}`);
+    };
+    return settingsPage(c, "people", note, status, html`<section class="sec">
+  ${all.length === 0 ? "" : html`<div class="tablescroll"><table class="access">
+    <thead><tr><th scope="col">Name</th><th scope="col">Sites</th><th scope="col" class="r">Last seen</th></tr></thead>
+    <tbody>${all.map((p) => html`<tr><td class="nm"><a href="/settings/people/${p.id}">${p.name}</a></td><td>${given(p)}</td><td class="r sub">${seen(p.lastSeen)}</td></tr>`)}</tbody>
+  </table></div>`}
+  <p class="help">People appear here after they first sign in. Times are in UTC.</p>
+</section>
+${changeList(await people.changes(50), true)}`);
+  }
+
+  async function personPage(c: Ctx, person: Person, note: Note = {}, status: 200 | 400 = 200) {
+    const user = c.get("user"), all = await sites.list(), at = `/settings/people/${person.id}`;
+    return c.html(page({
+      title: `${person.name} · People`, user, config,
+      body: html`<p class="crumbs"><a class="crumb" href="/settings/people">People</a></p>
+<h1 class="huge name">${person.name}</h1>
+<p class="since">First signed in ${longDate(local(person.firstSeen, "UTC"))} · last seen ${seen(person.lastSeen)}</p>
+${note.error ? html`<p class="error" role="alert">${note.error}</p>` : ""}${note.ok ? html`<p class="saved" role="status"><i></i>${note.ok}</p>` : ""}
+<form method="post" action="${at}">
+  ${csrf(user)}
+  <div class="block adm${person.admin ? "" : " off"}"><b>Administrator</b>${choice("admin", "Administrator", ["no", "yes"], person.admin ? "yes" : "no")}</div>
+  ${person.admin ? "" : html`<section class="sec tight"><h2>Sites</h2>
+  ${all.length === 0 ? html`<p class="empty">No sites yet.</p>` : html`<div class="tablescroll"><table class="access">
+    <tbody>${all.map((s) => html`<tr><td class="nm">${s.name}${s.domains.length > 0 ? html`<br><small class="sub">${s.domains.join(", ")}</small>` : ""}</td><td class="r">${choice(`s${s.id}`, s.name, GIVEN, person.access.get(s.id) ?? "none")}</td></tr>`)}</tbody>
+  </table></div>`}
+  </section>`}
+  <p class="savep"><button class="btn" type="submit">Save</button></p>
+</form>
+${changeList(await people.changes(50, person.sub), false)}
+<section class="sec last"><form method="post" action="${at}/remove">${csrf(user)}${ask(`Remove ${person.name}`, "danger small", "Remove all access and sign them out? They can sign in again but will see no sites.", "Remove")}</form></section>`,
     }), status);
   }
 
@@ -157,17 +225,21 @@ ${note.error ? html`<p class="error" role="alert">${note.error}</p>` : ""}${note
   /** A site's "Setup and settings" page. shown holds what the form shows: the site as stored, or as just submitted and refused. */
   async function sitePage(c: Ctx, site: Site, note: Note = {}, status: 200 | 400 = 200, shown: Site = site) {
     const user = c.get("user"), s = shown.settings, now = deps.now(), tz = zoneOf(site);
+    // Who may see this site is for administrators to see and decide.
+    const everyone = user.admin === true ? await people.list() : null;
+    const others = everyone?.filter((p) => !p.admin && !p.access.has(site.id)) ?? [], here = everyone?.filter((p) => p.admin || p.access.has(site.id)) ?? [];
     const base = `/sites/${site.id}/setup`;
     const at = publicUrlOf(c, config);
     const latest = await lastEvent(db, site.id);
     const span = /^(day|week|month)$/.test(shown.saltInterval) ? shown.saltInterval : "days";
     const radios = (name: string, options: [string, string][], chosen: string) => html`<div class="seg">${options.map(([v, label]) => html`<label><input type="radio" name="${name}" value="${v}"${v === "days" ? raw(' class="days"') : ""}${v === chosen ? raw(" checked") : ""}><span>${label}</span></label>`)}</div>`;
     return c.html(page({
-      title: `${site.name} · Setup and settings`, user, config, head: siteHead(site, await sites.list(), "setup"),
+      title: `${site.name} · Setup and settings`, user, config, head: siteHead(site, c.get("site") ? c.get("sites") ?? [] : await sites.list(), "setup", (x) => levelOf(user, x.id)),
       body: html`<div class="settings">
   <nav class="rail" aria-label="Sections">
     <span class="grp">Setup</span>
-    <a href="#tracking" class="cur">Tracking code</a>
+    ${everyone ? html`<a href="#people" class="cur">People</a>
+    <a href="#tracking">Tracking code</a>` : html`<a href="#tracking" class="cur">Tracking code</a>`}
     <a href="#events">Custom events</a>
     <span class="grp">Settings</span>
     <a href="#details">Site details</a>
@@ -178,6 +250,20 @@ ${note.error ? html`<p class="error" role="alert">${note.error}</p>` : ""}${note
   </nav>
   <div class="cols">
     ${note.error ? html`<p class="error" role="alert" id="saved">${note.error}</p>` : ""}
+    ${everyone ? html`<section class="sec" id="people">
+      <h2>People</h2>
+      ${everyone.length === 0 ? html`<p class="empty">Nobody has signed in yet.</p>` : html`<form method="post" action="${base}/people#people">
+        ${csrf(user)}
+        ${here.length === 0 ? "" : html`<div class="tablescroll"><table class="access">
+          <tbody>${here.map((p) => html`<tr><td class="nm">${p.name}</td><td class="r">${p.admin ? html`<span class="sub">administrator</span>` : choice(`p${p.id}`, p.name, GIVEN, p.access.get(site.id)!)}</td></tr>`)}</tbody>
+        </table></div>`}
+        <div class="addrow">
+          ${others.length === 0 ? "" : html`<label class="field"><span>Add</span><select name="add"><option value="">nobody</option>${others.map((p) => html`<option value="${p.id}">${p.name}</option>`)}</select></label>
+          ${choice("add_level", "Added as", LEVELS, "viewer")}`}
+          ${others.length === 0 && here.every((p) => p.admin) ? "" : html`<button class="btn" type="submit">Save<span class="sr"> people</span></button>`}${note.people ? html`<span class="saved" role="status"><i></i>Saved at ${clock(now, tz)}</span>` : ""}
+        </div>
+      </form>`}
+    </section>` : ""}
     <form id="site-form" method="post" action="${base}#saved">
       ${csrf(user)}
       <section class="sec" id="tracking">
@@ -273,7 +359,18 @@ ${note.error ? html`<p class="error" role="alert">${note.error}</p>` : ""}${note
   }
   const refused = (c: Context) => c.text("cross-site request refused", 403);
   const missing = (c: Context) => problem(c, "notfound", config);
-  const siteOf = async (c: Context) => { const id = c.req.param("id") ?? ""; return /^[0-9]+$/.test(id) && Number(id) > 0 && Number.isSafeInteger(Number(id)) ? sites.byId(Number(id)) : null; };
+  /**
+   * The site the gate let this person through to. Under /settings, where these pages used to live and which
+   * only an administrator reaches, the site is looked up here instead.
+   */
+  const siteOf = async (c: Ctx): Promise<Site | null> => {
+    const id = c.req.param("id") ?? "", site = c.get("site");
+    if (site) return String(site.id) === id ? site : null;
+    if (c.get("user").admin !== true || !c.req.path.startsWith("/settings/sites/")) return null;
+    return /^[1-9][0-9]{0,15}$/.test(id) ? sites.byId(Number(id)) : null;
+  };
+  const personOf = async (c: Ctx): Promise<Person | null> => { const id = c.req.param("pid") ?? ""; return /^[1-9][0-9]{0,15}$/.test(id) ? people.byId(Number(id)) : null; };
+  const by = (c: Ctx) => ({ sub: c.get("user").sub, name: c.get("user").name });
 
   /** The recognisable period the form asks for, as it is stored: day, week, month, or a number of days such as 3d. */
   function saltOf(f: Record<string, string>, site: Site): string {
@@ -283,6 +380,9 @@ ${note.error ? html`<p class="error" role="alert">${note.error}</p>` : ""}${note
   }
 
   app.get("/settings", (c) => overview(c));
+  app.get("/settings/signin", (c) => signInTab(c));
+  app.get("/settings/people", (c) => peopleTab(c));
+  app.get("/settings/people/:pid", async (c) => { const p = await personOf(c); return p ? personPage(c, p) : missing(c); });
 
   app.post("/settings/sites", async (c) => {
     const f = await form(c);
@@ -336,24 +436,65 @@ ${note.error ? html`<p class="error" role="alert">${note.error}</p>` : ""}${note
     app.post(`${base}/key/remove`, removeKey);
   }
 
-  app.post("/settings/accounts", async (c) => {
-    const f = await form(c);
+  // Who has this site, from the site's own page. The gate lets only an administrator reach it.
+  app.post("/sites/:id/setup/people", async (c) => {
+    const f = await form(c), site = await siteOf(c);
     if (!f) return refused(c);
-    if (config.adminSecret && (f.username ?? "").trim().toLowerCase() === "admin") return overview(c, { error: "The name “admin” is taken by emergency access while that is switched on." }, 400);
-    const problemWith = await access.setAccount(f.username ?? "", f.password ?? "");
-    return problemWith ? overview(c, { error: problemWith }, 400) : overview(c, { ok: "Account saved." });
+    if (!site) return missing(c);
+    const levels = new Map<number, Level | null>();
+    for (const [k, v] of Object.entries(f)) {
+      const m = /^p([1-9][0-9]{0,15})$/.exec(k);
+      // Anything but one of the three choices is not a choice, and changes nothing.
+      if (m && (v === "none" || isLevel(v))) levels.set(Number(m[1]), v === "none" ? null : v);
+    }
+    if (/^[1-9][0-9]{0,15}$/.test(f.add ?? "") && isLevel(f.add_level) && !levels.has(Number(f.add))) levels.set(Number(f.add), f.add_level);
+    await people.saveSite(by(c), site.id, site.name, levels);
+    return sitePage(c, site, { people: true });
   });
-  app.post("/settings/accounts/:id/remove", async (c) => {
-    const f = await form(c);
-    if (!f) return refused(c);
-    await access.removeAccount(Number(c.req.param("id")));
-    return c.redirect("/settings", 303);
-  });
+
   app.post("/settings/people/end", async (c) => {
     const f = await form(c);
     if (!f) return refused(c);
     await access.end(f.sub ?? "");
-    return c.redirect("/settings", 303);
+    return c.redirect("/settings/signin", 303);
+  });
+  app.post("/settings/people/:pid", async (c) => {
+    const f = await form(c), person = await personOf(c);
+    if (!f) return refused(c);
+    if (!person) return missing(c);
+    if (f.admin !== "yes" && f.admin !== "no") return personPage(c, person, { error: "Not saved: choose whether they are an administrator." }, 400);
+    const names = new Map((await sites.list()).map((s) => [s.id, s.name])), levels = new Map<number, Level | null>();
+    for (const id of names.keys()) {
+      const v = f[`s${id}`];
+      if (v === "none" || isLevel(v)) levels.set(id, v === "none" ? null : v);
+    }
+    const problemWith = await people.save(by(c), person, f.admin === "yes", levels, names);
+    if (problemWith) return personPage(c, person, { error: `Not saved: ${problemWith}` }, 400);
+    // Someone who has just stopped being an administrator has no business on this page any more.
+    if (person.sub === c.get("user").sub && f.admin === "no" && person.admin) return c.redirect("/", 303);
+    return personPage(c, (await people.byId(person.id)) ?? person, { ok: "Saved." });
+  });
+  app.post("/settings/people/:pid/remove", async (c) => {
+    const f = await form(c), person = await personOf(c);
+    if (!f) return refused(c);
+    if (!person) return missing(c);
+    const problemWith = await people.remove(by(c), person);
+    if (problemWith) return personPage(c, person, { error: `Not removed: ${problemWith}` }, 400);
+    return c.redirect("/settings/people", 303);
+  });
+
+  app.post("/settings/accounts", async (c) => {
+    const f = await form(c);
+    if (!f) return refused(c);
+    if (config.adminSecret && (f.username ?? "").trim().toLowerCase() === "admin") return signInTab(c, { error: "The name “admin” is taken by emergency access while that is switched on." }, 400);
+    const problemWith = await access.setAccount(f.username ?? "", f.password ?? "");
+    return problemWith ? signInTab(c, { error: problemWith }, 400) : signInTab(c, { ok: "Account saved." });
+  });
+  app.post("/settings/accounts/:id/remove", async (c) => {
+    const f = await form(c);
+    if (!f) return refused(c);
+    const problemWith = await access.removeAccount(Number(c.req.param("id")), by(c));
+    return problemWith ? signInTab(c, { error: `Not removed: ${problemWith}` }, 400) : c.redirect("/settings/signin", 303);
   });
 
   return app;

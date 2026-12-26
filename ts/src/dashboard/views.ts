@@ -3,6 +3,7 @@
 import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
 import type { Config, Site } from "../core/types.ts";
+import { atLeast, type Standing } from "../core/people.ts";
 import type { Prop } from "./query.ts";
 import { isoDay, lastDay, periodOptions, rangeText, viewQuery, type View } from "./period.ts";
 import { fixed, formatFloat, formatInt } from "./format.ts";
@@ -29,7 +30,7 @@ export function themed(document: string, theme: string | undefined): string {
 export function page(opts: {
   title: string;
   /** The signed-in person. Without one the top bar is left out. */
-  user?: { name: string; csrf: string };
+  user?: Viewer;
   config: Config;
   /** Goes between the top bar and the body: the row of sites on a site's pages. */
   head?: Markup;
@@ -56,7 +57,7 @@ export function page(opts: {
 ${opts.bleed ? "" : html`<header class="top wrap">
   <a class="brand" href="/"><i></i>goodwill</a>
   ${user ? html`<nav aria-label="Account">
-    <a href="/settings">Settings</a>
+    ${user.admin === true ? html`<a href="/settings">Settings</a>` : ""}
     <span class="who">${user.name}</span>
     <form method="post" action="/signout"><input type="hidden" name="csrf" value="${user.csrf}"><button type="submit">Sign out</button></form>
   </nav>` : ""}
@@ -69,20 +70,25 @@ ${opts.body}
 </main>
 <footer class="foot wrap"><div><span>goodwill ${opts.config.version}</span>
 <form class="themes" method="post" action="/theme"><span class="pivot" role="group" aria-label="Theme">${THEMES.map((t) => html`<button type="submit" name="theme" value="${t}" aria-pressed="${t === "auto" ? "true" : "false"}">${t[0]!.toUpperCase() + t.slice(1)}</button>`)}</span></form>
-${user ? html`<span>Signed in as ${user.name}</span>` : ""}</div></footer>
+${user ? html`<span class="me">Signed in as ${user.name}</span>` : ""}</div></footer>
 </body>
 </html>
 `;
 }
 
 export type Tab = "overview" | "realtime" | "setup";
+/** The signed-in person as the layout needs them. Only an administrator is shown the way to the settings. */
+export interface Viewer { name: string; csrf: string; admin?: boolean }
 
 /**
  * The top of a site's pages: every site as a row of names, the present one in full ink, then the parts
  * of this site. link gives the address of the same part of another site.
  */
-export function siteHead(site: Site, all: Site[], tab: Tab, link: (s: Site) => string = (s) => tabUrl(s, tab)): Markup {
+export function siteHead(site: Site, all: Site[], tab: Tab, standing: (s: Site) => Standing | null, link?: (s: Site) => string): Markup {
   const current = (t: Tab) => (t === tab ? raw(' aria-current="page"') : "");
+  const manages = (s: Site) => atLeast(standing(s), "manager");
+  // The same part of another site, where this person has that part of it; its overview otherwise.
+  link ??= (s) => tabUrl(s, tab === "setup" && !manages(s) ? "overview" : tab);
   return html`<div class="wrap">
   <nav class="pivot sites" aria-label="Sites">
     ${all.map((s) => (s.id === site.id ? html`<a href="${link(s)}" aria-current="true">${s.name}</a>` : html`<a href="${link(s)}">${s.name}</a>`))}
@@ -92,7 +98,7 @@ export function siteHead(site: Site, all: Site[], tab: Tab, link: (s: Site) => s
   <nav class="pivot sub" aria-label="This site">
     <a href="/sites/${site.id}"${current("overview")}>Overview</a>
     <a href="/sites/${site.id}/realtime"${current("realtime")}>Realtime</a>
-    <a href="/sites/${site.id}/setup"${current("setup")}>Setup and settings</a>
+    ${manages(site) ? html`<a href="/sites/${site.id}/setup"${current("setup")}>Setup and settings</a>` : ""}
   </nav>
   <div class="rule"></div>
 </div>`;
@@ -211,7 +217,7 @@ export function sitePage(v: {
   tiles: Tile[]; right: NowView; note: string; chart: ChartView; panels: PanelView[];
   /** The inside of the event properties panel, or the address to fetch it from once the page has loaded. */
   props: Markup | null; propsUrl: string;
-  /** Set when the site has never received an event: the tracking code, and when the site was added. */
+  /** Set when the site has never received an event: the tracking code (empty for someone who only views the site), and when the site was added. */
   waiting?: { snippet: string; added: string };
 }): Markup {
   const { site, view } = v, p = view.p, base = `/sites/${site.id}`;
@@ -219,15 +225,15 @@ export function sitePage(v: {
     return html`<div class="waiting">
   <div>
     <h2>Waiting for the first visit</h2>
-    <p>${site.name} was added on ${v.waiting.added} and nothing has been recorded yet. Add the tracking code to every page of ${site.domains.length > 0 ? site.domains.join(", ") : "the site"}; the first visit appears here within a few seconds.</p>
+    <p>${site.name} was added on ${v.waiting.added} and nothing has been recorded yet. ${v.waiting.snippet ? html`Add the tracking code to every page of ${site.domains.length > 0 ? site.domains.join(", ") : "the site"}; the` : "The"} first visit appears here within a few seconds.</p>
     <p class="status" role="status"><i></i><span>No events have arrived yet. Last checked at ${v.clock}.</span></p>
-    <p class="acts"><a class="btn" href="${base}">Check again</a><a href="${base}/setup">Open setup and settings</a></p>
+    <p class="acts"><a class="btn" href="${base}">Check again</a>${v.waiting.snippet ? html`<a href="${base}/setup">Open setup and settings</a>` : ""}</p>
   </div>
-  <div>
+  ${v.waiting.snippet ? html`<div>
     <h3>Tracking code</h3>
     <pre class="code mono" id="snippet">${v.waiting.snippet}</pre>
     <p class="copyline">${copyButton("snippet")}</p>
-  </div>
+  </div>` : ""}
 </div>`;
   }
   const withFilters = (o: { key: string }) => `${base}?${viewQuery({ ...view, p: { ...p, key: o.key } })}`;
@@ -332,7 +338,9 @@ ${rtActivity(v, false)}`;
 
 // ---- The list of sites ----
 
-export function sitesPage(cards: SiteCard[]): Markup {
+export function sitesPage(cards: SiteCard[], admin: boolean): Markup {
+  // Someone who has been given nothing yet: there is nothing for them to do here but ask.
+  if (cards.length === 0 && !admin) return html`<div class="none"><h1 class="huge">No sites yet</h1><p>Ask an administrator for access.</p></div>`;
   return html`<h1 class="huge">Sites</h1>
 ${cards.length > 0 ? html`<ul class="sitelist">
   ${cards.map((c) => html`<li><a class="name" href="/sites/${c.site.id}"><span>${c.site.name}</span><small>${c.site.domains.length > 0 ? c.site.domains.join(", ") : "Any domain"}</small></a>
@@ -341,7 +349,7 @@ ${cards.length > 0 ? html`<ul class="sitelist">
     <div class="spark"><div class="bars" role="img" aria-label="Page views per day, last ${SPARK_DAYS} days">${c.days.map((d, i) => html`<b${i === c.days.length - 1 ? raw(' class="hatch"') : ""} style="height:${fixed(Math.max(3, d.height), 1)}%"></b>`)}</div>
       <div class="cap"><span>Page views, ${c.since} to today</span><span><b class="num">${formatInt(c.total)}</b> in ${SPARK_DAYS} days</span></div></div></li>`)}
 </ul>` : html`<div class="nodata"><p class="empty">No sites yet.</p></div>`}
-<p class="gap"><a class="btn ghost" href="/settings#add">Add a site</a></p>`;
+${admin ? html`<p class="gap"><a class="btn ghost" href="/settings#add">Add a site</a></p>` : ""}`;
 }
 
 // ---- When a page cannot be shown ----
@@ -353,7 +361,7 @@ const PROBLEMS = {
 } as const;
 export type Problem = keyof typeof PROBLEMS;
 
-export function problemPage(kind: Problem, config: Config, user?: { name: string; csrf: string }): Markup {
+export function problemPage(kind: Problem, config: Config, user?: Viewer): Markup {
   const p = PROBLEMS[kind];
   return page({
     title: p.title, user, config,

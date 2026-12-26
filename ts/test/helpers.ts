@@ -3,6 +3,8 @@
 import { openDb } from "../src/core/sqlite.ts";
 import { suppliedLocation, suppliedNetwork } from "../src/core/enrich.ts";
 import type { Config, Host } from "../src/core/types.ts";
+import type { User } from "../src/core/access.ts";
+import type { Level } from "../src/core/people.ts";
 
 export const BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 // Addresses come from the ranges reserved for documentation.
@@ -37,4 +39,9 @@ export function testHost(opts: { file?: string; config?: Partial<Config>; lookup
     now: () => state.now,
   };
   return { host, db, state };
+}
+
+/** Someone signed in, as the pages are handed them: an administrator unless given sites instead. */
+export function someone(name = "admin", given?: Record<number, Level>): User {
+  return { name, csrf: "token-123", sub: given ? `service:${name}` : "emergency:admin", method: given ? "service" : "emergency", ends: 0, admin: !given, access: new Map(Object.entries(given ?? {}).map(([id, level]) => [Number(id), level])), person: null };
 }
