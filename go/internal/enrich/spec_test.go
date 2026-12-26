@@ -116,7 +116,7 @@ func TestEnrichSpec(t *testing.T) {
 
 	for _, c := range spec.ParseAgent {
 		a := ParseAgent(c.UA)
-		if got := (agentWant{a.Browser, a.OS, a.Device}); got != c.Want {
+		if got := agentWant(a); got != c.Want {
 			t.Errorf("ParseAgent(%q) = %+v, want %+v", c.UA, got, c.Want)
 		}
 	}

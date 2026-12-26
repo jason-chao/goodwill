@@ -125,7 +125,7 @@ func specStore(t *testing.T) *Store {
 func (c specCase) run(st *Store) (any, error) {
 	q := Query{SiteID: c.Site, From: c.From, To: c.To}
 	for _, f := range c.Filters {
-		q.Filters = append(q.Filters, Filter{f.Dim, f.Value})
+		q.Filters = append(q.Filters, Filter(f))
 	}
 	type obj = map[string]any
 	switch c.Call {
