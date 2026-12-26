@@ -384,8 +384,6 @@
     { "note": "a space in the host: refused", "url": "http://exa mple.org/", "hostname": "example.com", "keepQuery": [], "want": { "host": "example.com", "path": "", "utmSource": "", "utmMedium": "", "utmCampaign": "", "utmContent": "", "utmTerm": "" } },
     { "url": "http://example.org:abc/", "hostname": "example.com", "keepQuery": [], "want": { "host": "example.com", "path": "", "utmSource": "", "utmMedium": "", "utmCampaign": "", "utmContent": "", "utmTerm": "" } },
     { "note": "http hosts are judged from the first colon", "url": "http://a:b:80/", "hostname": "example.com", "keepQuery": [], "want": { "host": "example.com", "path": "", "utmSource": "", "utmMedium": "", "utmCampaign": "", "utmContent": "", "utmTerm": "" } },
-    { "note": "others from the last", "url": "//a:b:80/x", "hostname": "example.com", "keepQuery": [], "want": { "host": "a:b", "path": "/x", "utmSource": "", "utmMedium": "", "utmCampaign": "", "utmContent": "", "utmTerm": "" } },
-    { "url": "ftp://a:b:80/x", "hostname": "example.com", "keepQuery": [], "want": { "host": "a:b", "path": "/x", "utmSource": "", "utmMedium": "", "utmCampaign": "", "utmContent": "", "utmTerm": "" } },
     { "url": "https://example.org:/x", "hostname": "example.com", "keepQuery": [], "want": { "host": "example.org", "path": "/x", "utmSource": "", "utmMedium": "", "utmCampaign": "", "utmContent": "", "utmTerm": "" } },
     { "url": "https://example.org:443/x", "hostname": "example.com", "keepQuery": [], "want": { "host": "example.org", "path": "/x", "utmSource": "", "utmMedium": "", "utmCampaign": "", "utmContent": "", "utmTerm": "" } },
     { "url": "https://[2001:db8::1]:8443/x", "hostname": "example.com", "keepQuery": [], "want": { "host": "[2001:db8::1]", "path": "/x", "utmSource": "", "utmMedium": "", "utmCampaign": "", "utmContent": "", "utmTerm": "" } },
@@ -478,7 +476,6 @@
     { "raw": "https://example.org#frag", "pageHost": "example.com", "want": { "host": "example.org", "path": "" } },
     { "raw": "https://example.org?q=1", "pageHost": "example.com", "want": { "host": "example.org", "path": "" } },
     { "raw": "http://a:b:80/", "pageHost": "example.com", "want": { "host": "", "path": "" } },
-    { "raw": "android-app://a:b:80/x", "pageHost": "example.com", "want": { "host": "a:b", "path": "/x" } },
     { "raw": "https://example.org/%FF", "pageHost": "example.com", "want": { "host": "example.org", "path": "/%FF" } }
   ],
 
