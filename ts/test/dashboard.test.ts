@@ -85,7 +85,7 @@ describe("dashboard pages", () => {
     // The location credit belongs beside location data, not on every page.
     expect(page).not.toContain("Geo credit");
     // The layout: who is signed in, a way to the settings, and a sign-out form that carries the session's token.
-    has(page, 'href="/static/app.css?v=test"', 'src="/static/app.js"', 'src="/static/vendor/htmx.min.js"', "<span>goodwill test</span>",
+    has(page, 'href="/static/app.css?v=test"', 'src="/static/app.js?v=test"', 'src="/static/vendor/htmx.min.js"', "<span>goodwill test</span>",
       '<form method="post" action="/signout"><input type="hidden" name="csrf" value="token-123">', '<a href="/settings">Settings</a>',
       '<span class="who">admin &lt;a&gt;</span>', "<span>Signed in as admin &lt;a&gt;</span>");
     // Nothing is loaded that the content policy would refuse: no script in the page itself, no chart library.
