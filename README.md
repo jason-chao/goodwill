@@ -36,11 +36,14 @@ This is version 0.1: the core is in place and tested, and more is planned.
 |---|---|
 | Page views, visitors, visits, bounce rate, visit duration | Goals and funnels |
 | Pages, entry pages, referrers, channels, UTM campaigns | Page speed reports |
-| Countries, browsers, operating systems, devices, screens, languages | Tracking without JavaScript |
+| Countries, regions, cities, timezones, browsers, operating systems, devices, screens, languages | Tracking without JavaScript |
 | Custom events, with a breakdown of their properties | Reading web server logs |
 | Filtering by any of the above, comparison with the previous period | Data retention and long-term roll-ups |
 | Realtime view | CSV export and a read API |
 | Server-side events with an ingest key | A settings page (settings are on the command line for now) |
+| Network operator, HTTP and TLS version, when a trusted sender passes them on | |
+| Per-site access: administrators, managers and viewers | |
+| A dashboard in light or dark | |
 
 ## Quick start
 

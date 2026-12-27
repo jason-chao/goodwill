@@ -82,3 +82,15 @@ goodwill user add USERNAME
 ```
 
 This creates the user, or sets a new password if it already exists. Passwords must be at least 10 characters. To supply the password from a script, pipe it in and add `-password-stdin`.
+
+The first user is an administrator and sees every site. Anyone added later sees only the sites they are given:
+
+```sh
+goodwill user list                              # every user, and the sites each may see
+goodwill user grant USERNAME SITE viewer|manager
+goodwill user revoke USERNAME SITE
+goodwill user admin USERNAME on|off
+goodwill user remove USERNAME
+```
+
+`SITE` is the number shown by `goodwill site list`. See [Who may see what](install.md#who-may-see-what) for what each level sees.
