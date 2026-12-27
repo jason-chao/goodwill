@@ -236,8 +236,8 @@ func TestPages(t *testing.T) {
 		`<h2 id="chart-title">Visitors per hour</h2>`, `<rect class="slot"`, `data-label="14:00 to 14:30 (this hour, so far)"`,
 		`data-now="2 visitors · 3 page views"`, "Yesterday, up to 14:30", "15:00 onwards: still to come",
 		`<td>13:00 to 14:00</td><td class="r num">0</td>`, `<td class="r num">still to come</td>`,
-		// The row of sites and the parts of this one.
-		`<nav class="pivot sites" aria-label="Sites">`, `<a href="/sites/1?period=today" aria-current="true">Demo &lt;site&gt;</a>`,
+		// This site's name, the way back to the others, and the parts of this one.
+		`<div class="sitename"><h1>Demo &lt;site&gt;</h1><a href="/">All sites</a></div>`,
 		`<a href="/sites/1" aria-current="page">Overview</a>`, `<a href="/sites/1/setup">Setup</a>`,
 		`<span class="range num">Mon 15 Jun 2026, up to 14:30</span>`,
 		"Changes are for so far today against yesterday up to 14:30.",
@@ -416,7 +416,7 @@ func TestWaitingForTheFirstVisit(t *testing.T) {
 	page := c.do("GET", "/sites/2", nil, nil).Body.String()
 	for _, want := range []string{"Waiting for the first visit", "Add the tracking code to every page of the site; the first visit",
 		`<pre class="code mono" id="snippet">&lt;script defer src=&#34;https://stats.example.com/script.js&#34; data-website-id=&#34;` + empty.PublicID,
-		`<a href="/sites/2/setup">Open setup</a>`, `<a href="/sites/1?period=7d">Demo &lt;site&gt;</a>`, "Any domain"} {
+		`<a href="/sites/2/setup">Open setup</a>`, `<div class="sitename"><h1>Quiet</h1><a href="/">All sites</a></div>`, "Any domain"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("an empty site: missing %q", want)
 		}
@@ -449,7 +449,6 @@ func TestWithoutSetup(t *testing.T) {
 		return w.Body.String()
 	}
 	n := nav(site, "overview", false)
-	n["Sites"] = []siteLink{{site.Name, "/sites/1", true}}
 	page := render("site.html", map[string]any{"Base": srv.base(nil, "x"), "Site": site, "Nav": n,
 		"Waiting": map[string]any{"Added": "1 Jun 2026", "Clock": "10:00", "Snippet": "SNIPPET", "CanSetup": false}})
 	for _, gone := range []string{"/setup", "SNIPPET", "tracking code"} {

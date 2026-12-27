@@ -36,12 +36,9 @@
 </html>
 {{end}}
 
-{{/* The top of a site's pages: every site as a row of names, the present one in full ink, then the parts of this site. */}}
+{{/* The top of a site's pages: this site's name, the way back to the others, then the parts of this site. */}}
 {{define "sitehead"}}<div class="wrap">
-  <nav class="pivot sites" aria-label="Sites">
-    {{range .Sites}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a>
-    {{end}}<a href="/" class="add">All sites</a>
-  </nav>
+  <div class="sitename"><h1>{{.Site.Name}}</h1><a href="/">All sites</a></div>
   <p class="domain">{{if .Site.Domains}}{{join .Site.Domains ", "}}{{else}}Any domain{{end}}</p>
   <nav class="pivot sub" aria-label="This site">
     <a href="/sites/{{.Site.ID}}"{{if eq .Tab "overview"}} aria-current="page"{{end}}>Overview</a>

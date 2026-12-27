@@ -3,7 +3,6 @@
 import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
 import type { Config, Site } from "../core/types.ts";
-import { atLeast, type Standing } from "../core/people.ts";
 import type { Prop } from "./query.ts";
 import { isoDay, lastDay, periodOptions, rangeText, viewQuery, type View } from "./period.ts";
 import { fixed, formatFloat, formatInt } from "./format.ts";
@@ -80,30 +79,20 @@ export type Tab = "overview" | "realtime" | "setup";
 /** The signed-in person as the layout needs them. Only an administrator is shown the way to the settings. */
 export interface Viewer { name: string; csrf: string; admin?: boolean }
 
-/**
- * The top of a site's pages: every site as a row of names, the present one in full ink, then the parts
- * of this site. link gives the address of the same part of another site.
- */
-export function siteHead(site: Site, all: Site[], tab: Tab, standing: (s: Site) => Standing | null, link?: (s: Site) => string): Markup {
+/** The top of a site's pages: this site's name, the way back to the others, then the parts of this site. */
+export function siteHead(site: Site, tab: Tab, manages: boolean): Markup {
   const current = (t: Tab) => (t === tab ? raw(' aria-current="page"') : "");
-  const manages = (s: Site) => atLeast(standing(s), "manager");
-  // The same part of another site, where this person has that part of it; its overview otherwise.
-  link ??= (s) => tabUrl(s, tab === "setup" && !manages(s) ? "overview" : tab);
   return html`<div class="wrap">
-  <nav class="pivot sites" aria-label="Sites">
-    ${all.map((s) => (s.id === site.id ? html`<a href="${link(s)}" aria-current="true">${s.name}</a>` : html`<a href="${link(s)}">${s.name}</a>`))}
-    <a href="/" class="add">All sites</a>
-  </nav>
+  <div class="sitename"><h1>${site.name}</h1><a href="/">All sites</a></div>
   <p class="domain">${site.domains.length > 0 ? site.domains.join(", ") : "Any domain"}</p>
   <nav class="pivot sub" aria-label="This site">
     <a href="/sites/${site.id}"${current("overview")}>Overview</a>
     <a href="/sites/${site.id}/realtime"${current("realtime")}>Realtime</a>
-    ${manages(site) ? html`<a href="/sites/${site.id}/setup"${current("setup")}>Setup and settings</a>` : ""}
+    ${manages ? html`<a href="/sites/${site.id}/setup"${current("setup")}>Setup and settings</a>` : ""}
   </nav>
   <div class="rule"></div>
 </div>`;
 }
-const tabUrl = (s: Site, tab: Tab) => `/sites/${s.id}${tab === "overview" ? "" : "/" + tab}`;
 
 const creditLine = (credit?: Credit) => (credit
   ? html`<p class="credit">${credit.url ? html`<a href="${credit.url}" rel="noopener" target="_blank">${credit.text}</a>` : credit.text}</p>`

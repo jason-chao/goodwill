@@ -4,7 +4,7 @@
 import { Hono, type Context } from "hono";
 import { html, raw } from "hono/html";
 import type { Access } from "../core/access.ts";
-import { isLevel, LEVELS, levelOf, type Change, type Level, type People, type Person } from "../core/people.ts";
+import { atLeast, isLevel, LEVELS, levelOf, type Change, type Level, type People, type Person } from "../core/people.ts";
 import type { Env } from "./gate.ts";
 import { MIN_PASSWORD } from "../core/access.ts";
 import type { Sites } from "../core/sites.ts";
@@ -234,7 +234,7 @@ ${changeList(await people.changes(50, person.sub), false)}
     const span = /^(day|week|month)$/.test(shown.saltInterval) ? shown.saltInterval : "days";
     const radios = (name: string, options: [string, string][], chosen: string) => html`<div class="seg">${options.map(([v, label]) => html`<label><input type="radio" name="${name}" value="${v}"${v === "days" ? raw(' class="days"') : ""}${v === chosen ? raw(" checked") : ""}><span>${label}</span></label>`)}</div>`;
     return c.html(page({
-      title: `${site.name} · Setup and settings`, user, config, head: siteHead(site, c.get("site") ? c.get("sites") ?? [] : await sites.list(), "setup", (x) => levelOf(user, x.id)),
+      title: `${site.name} · Setup and settings`, user, config, head: siteHead(site, "setup", atLeast(levelOf(user, site.id), "manager")),
       body: html`<div class="settings">
   <nav class="rail" aria-label="Sections">
     <span class="grp">Setup</span>

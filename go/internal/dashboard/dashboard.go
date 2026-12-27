@@ -340,41 +340,10 @@ func (s *Server) sites(c *ctx) {
 	})
 }
 
-type siteLink struct {
-	Name    string
-	URL     string
-	Current bool
-}
-
 // nav is what the top of a site's pages needs: the site, the part of it on
 // show, and whether this person is shown its Setup.
 func nav(site *store.Site, tab string, canSetup bool) map[string]any {
 	return map[string]any{"Site": site, "Tab": tab, "CanSetup": canSetup}
-}
-
-// head adds the row of sites to nav. query is carried over to the other
-// sites' overviews; from any other part of a site the row leads to the same
-// part of the others, except from Setup, which not everyone has of every
-// site.
-func (s *Server) head(c *ctx, n map[string]any, query string) (map[string]any, error) {
-	all, err := s.sitesFor(c)
-	if err != nil {
-		return nil, err
-	}
-	site, tab := n["Site"].(*store.Site), n["Tab"].(string)
-	links := make([]siteLink, 0, len(all))
-	for _, o := range all {
-		u := "/sites/" + itoa(o.ID)
-		switch {
-		case tab == "realtime":
-			u += "/realtime"
-		case tab == "overview" && query != "":
-			u += "?" + query
-		}
-		links = append(links, siteLink{o.Name, u, o.ID == site.ID})
-	}
-	n["Sites"] = links
-	return n, nil
 }
 
 // everSeen reports whether the site has ever recorded anything.
@@ -448,14 +417,7 @@ func (s *Server) site(c *ctx) {
 	now, loc := s.Now(), site.Location()
 	v := parseView(c.r.URL.Query(), loc, now)
 	p, base := v.P, "/sites/"+itoa(site.ID)
-	none := ""
-	// The same period and measure of another site; its filters would name
-	// things that site may not have.
-	head, err := s.head(c, nav(site, "overview", canSetup), v.query(change{NoFilters: true, Event: &none}))
-	if err != nil {
-		s.fail(c.w, err)
-		return
-	}
+	head := nav(site, "overview", canSetup)
 	data := map[string]any{"Base": s.base(c, site.Name), "Site": site, "Nav": head}
 
 	cur, err := s.store.Stats(p.query(site.ID, v.Filters))
@@ -576,11 +538,7 @@ type periodLink struct {
 // alone shows one panel on a page of its own, for when its address is opened
 // directly rather than fetched into the overview.
 func (s *Server) alone(c *ctx, site *store.Site, v view, title, id, label, tmpl string, inside any) {
-	head, err := s.head(c, nav(site, "overview", canSetup(c)), "")
-	if err != nil {
-		s.fail(c.w, err)
-		return
-	}
+	head := nav(site, "overview", canSetup(c))
 	var buf bytes.Buffer
 	if err := s.tmpl.ExecuteTemplate(&buf, tmpl, inside); err != nil {
 		s.fail(c.w, err)
@@ -655,11 +613,7 @@ func (s *Server) realtime(c *ctx) {
 		s.fail(c.w, err)
 		return
 	}
-	head, err := s.head(c, nav(site, "realtime", canSetup(c)), "")
-	if err != nil {
-		s.fail(c.w, err)
-		return
-	}
+	head := nav(site, "realtime", canSetup(c))
 	data["Base"] = s.base(c, site.Name+" · Realtime")
 	data["Nav"] = head
 	s.render(c.w, http.StatusOK, "realtime.html", data)
@@ -685,11 +639,7 @@ func (s *Server) setup(c *ctx) {
 	if site == nil {
 		return
 	}
-	head, err := s.head(c, nav(site, "setup", canSetup(c)), "")
-	if err != nil {
-		s.fail(c.w, err)
-		return
-	}
+	head := nav(site, "setup", canSetup(c))
 	public, assumed := s.publicURL()
 	saltLabels := map[string]string{"day": "One day at a time", "week": "One week at a time", "month": "One month at a time"}
 	saltLabel := saltLabels[site.SaltInterval]

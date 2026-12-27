@@ -10,7 +10,7 @@ import type { Env } from "./gate.ts";
 import { local } from "../core/time.ts";
 import { lastEvent, validDimension, type Stats } from "./query.ts";
 import { planSummary, readEventProps, readMeasures, readMeasuresUntil, readStats, readStatsUntil } from "./summary.ts";
-import { bucketOf, clock, longDate, parseFilters, parseMeasure, parsePeriod, periodQuery, previous, running, viewQuery, type View } from "./period.ts";
+import { bucketOf, clock, longDate, parseFilters, parseMeasure, parsePeriod, periodQuery, previous, running, type View } from "./period.ts";
 import { buildChart, buildPanel, cardDefs, chips, compareNote, cutOfPrevious, needsVisits, nowView, PANEL_LIMIT, realtimeView, siteCard, tiles, zoneOf, type PanelView } from "./panels.ts";
 import { alone, page, panel, problemPage, props, realtimeData, realtimePage, siteHead, sitePage, sitesPage, snippet, type Markup, type Problem, type Tab } from "./views.ts";
 
@@ -77,7 +77,7 @@ export function dashboardRoutes(deps: { db: Db; config: Config; now(): number })
     return site && all && c.req.param("id") === String(site.id) ? { site, all } : null;
   }
   /** The top of a site's pages, as much of it as this person may use. */
-  const head = (c: Context<Env>, site: Site, all: Site[], tab: Tab, link?: (s: Site) => string) => siteHead(site, all, tab, (s) => levelOf(c.get("user"), s.id), link);
+  const head = (c: Context<Env>, site: Site, tab: Tab) => siteHead(site, tab, atLeast(levelOf(c.get("user"), site.id), "manager"));
 
   const viewOf = (c: Context<Env>, site: Site, now: number): View => {
     const q = query(c);
@@ -96,11 +96,11 @@ export function dashboardRoutes(deps: { db: Db; config: Config; now(): number })
   app.get("/sites/:id", async (c) => {
     const found = siteFor(c);
     if (!found) return notFound(c);
-    const { site, all } = found, now = deps.now();
+    const { site } = found, now = deps.now();
     const view = viewOf(c, site, now), { p, filters } = view;
     const tz = zoneOf(site);
     // The same period and measure of another site; its filters would name things that site may not have.
-    const top = head(c, site, all, "overview", (s) => `/sites/${s.id}?${viewQuery(view, { noFilters: true, event: "" })}`);
+    const top = head(c, site, "overview");
 
     const current = periodQuery(p, site.id, filters);
     const before = periodQuery(previous(p), site.id, filters);
@@ -153,7 +153,7 @@ export function dashboardRoutes(deps: { db: Db; config: Config; now(): number })
   app.get("/sites/:id/panel", async (c) => {
     const found = siteFor(c);
     if (!found) return notFound(c);
-    const { site, all } = found, now = deps.now();
+    const { site } = found, now = deps.now();
     const q = query(c);
     const dim = q.get("dim") ?? "";
     if (dim !== "entry" && !validDimension(dim)) return c.text("unknown dimension\n", 400);
@@ -162,26 +162,26 @@ export function dashboardRoutes(deps: { db: Db; config: Config; now(): number })
     const plan = await planSummary(db, site, periodQuery(view.p, site.id, view.filters), now);
     const pv = await buildPanel(db, site, view, dim, limit, credit, plan);
     if (partial(c)) return c.html(panel(pv));
-    return wrap(c, `${site.name} · ${pv.title}`, head(c, site, all, "overview"), alone(site, view, now, `p-${pv.cardId}`, pv.title, panel(pv)));
+    return wrap(c, `${site.name} · ${pv.title}`, head(c, site, "overview"), alone(site, view, now, `p-${pv.cardId}`, pv.title, panel(pv)));
   });
 
   app.get("/sites/:id/event", async (c) => {
     const found = siteFor(c);
     if (!found) return notFound(c);
-    const { site, all } = found, now = deps.now();
+    const { site } = found, now = deps.now();
     const name = (query(c).get("name") ?? "").slice(0, 200);
     const view = viewOf(c, site, now);
     const asked = periodQuery(view.p, site.id, view.filters);
     const inside = props(name, name ? await readEventProps(db, asked, name, 10, await planSummary(db, site, asked, now)) : []);
     if (partial(c)) return c.html(inside);
-    return wrap(c, `${site.name} · Event properties`, head(c, site, all, "overview"), alone(site, { ...view, event: name }, now, "p-props", "Event properties", inside));
+    return wrap(c, `${site.name} · Event properties`, head(c, site, "overview"), alone(site, { ...view, event: name }, now, "p-props", "Event properties", inside));
   });
 
   app.get("/sites/:id/realtime", async (c) => {
     const found = siteFor(c);
     if (!found) return notFound(c);
     const view = await realtimeView(db, found.site, deps.now(), credit);
-    return wrap(c, `${found.site.name} · Realtime`, head(c, found.site, found.all, "realtime"), realtimePage(found.site, view));
+    return wrap(c, `${found.site.name} · Realtime`, head(c, found.site, "realtime"), realtimePage(found.site, view));
   });
 
   app.get("/sites/:id/realtime/data", async (c) => {

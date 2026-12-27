@@ -200,7 +200,7 @@ describe("settings", () => {
     await w.sites.create({ name: "Other", timezone: "UTC" });
     const site = (await w.sites.byId(1))!;
     let page = await (await w.go("/sites/1/setup")).text();
-    for (const want of ["<title>Shop · Setup and settings · goodwill</title>", '<a href="/sites/1/setup" aria-current="true">Shop</a>', '<a href="/sites/2/setup">Other</a>',
+    for (const want of ["<title>Shop · Setup and settings · goodwill</title>", '<div class="sitename"><h1>Shop</h1><a href="/">All sites</a></div>',
       '<a href="/sites/1/setup" aria-current="page">Setup and settings</a>',
       // The sections, in the order of the rail that leads to them.
       '<a href="#people" class="cur">People</a>', '<a href="#tracking">Tracking code</a>', '<a href="#events">Custom events</a>', '<a href="#details">Site details</a>', '<a href="#privacy">Privacy</a>',

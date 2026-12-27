@@ -124,9 +124,8 @@ describe("dashboard pages", () => {
     const { body, sites } = await setup();
     await sites.create({ name: "Other", timezone: "UTC" });
     let page = await body("/sites/1?period=today");
-    // Every site in a row, this one marked, the others leading to the same view of themselves.
-    has(page, '<a href="/sites/1?period=today" aria-current="true">Demo &lt;site&gt;</a>', '<a href="/sites/2?period=today">Other</a>',
-      '<a href="/" class="add">All sites</a>', '<p class="domain">example.com</p>',
+    // Only this site is named at the top, with the way back to the others.
+    has(page, '<div class="sitename"><h1>Demo &lt;site&gt;</h1><a href="/">All sites</a></div>', '<p class="domain">example.com</p>',
       '<a href="/sites/1" aria-current="page">Overview</a>', '<a href="/sites/1/realtime">Realtime</a>', '<a href="/sites/1/setup">Setup and settings</a>');
     // The periods, with the dates they come to; the date fields only for a custom range.
     has(page, '<a href="/sites/1?period=today" aria-current="true">Today</a>', '<a href="/sites/1?period=12m">Last 12 months</a>',
@@ -172,8 +171,9 @@ describe("dashboard pages", () => {
       'href="/sites/1?f=referrer%3Agoogle.com&amp;f=country%3AGB&amp;f=path%3A%2Fpricing&amp;period=today"',
       // The row that is the filter takes it off again.
       '<a class="row" href="/sites/1?f=referrer%3Agoogle.com&amp;period=today" aria-current="true"><span class="lab">United Kingdom<small>remove filter</small></span>',
-      // Another site is offered without filters that name this site's things.
-      '<a href="/sites/2?period=today">Other</a>');
+      // No other site is named on this one's page.
+      '<div class="sitename"><h1>Demo &lt;site&gt;</h1>');
+    expect(page).not.toContain("Other");
     expect([...page.matchAll(/<span class="v num">([^<]*)<\/span>/g)][0]![1]).toBe("1");
     expect(page).not.toContain("bogus");
 
@@ -350,7 +350,7 @@ describe("dashboard pages", () => {
     has(page, "<h2>Waiting for the first visit</h2>", "Fresh was added on 15 Jun 2026 and nothing has been recorded yet.", "every page of fresh.example.com",
       "No events have arrived yet. Last checked at 13:30.", `<a class="btn" href="/sites/${fresh.id}">Check again</a>`, `<a href="/sites/${fresh.id}/setup">Open setup and settings</a>`,
       `&lt;script defer src=&quot;https://stats.example.com/script.js&quot; data-website-id=&quot;${fresh.publicId}&quot;&gt;&lt;/script&gt;`, 'data-copy="snippet" hidden>Copy</button>',
-      `<a href="/sites/${fresh.id}?period=30d" aria-current="true">Fresh</a>`);
+      '<div class="sitename"><h1>Fresh</h1>');
     for (const absent of ['class="tiles"', 'id="chart"', 'class="panels"', "No filters"]) expect(page, absent).not.toContain(absent);
     // One event, however old, and the page is the usual one: a period with nothing in it says so panel by panel.
     await insert(db, { site_id: fresh.id, ts: NOW - 90 * 86400, local_day: 20260317, local_hour: 13, kind: 1, visitor: "x", visit: "x", path: "/" });

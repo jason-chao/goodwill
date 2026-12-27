@@ -185,7 +185,7 @@ func TestEachPersonSeesOnlyTheirSites(t *testing.T) {
 	if body := who["manager"].do("GET", "/sites/1", nil, nil).Body.String(); !strings.Contains(body, "/sites/1/setup") {
 		t.Error("manager: no link to setup")
 	}
-	// The row of sites on a site's page holds only the person's own.
+	// A site's page names no other site, least of all another team's.
 	if body := who["viewer"].do("GET", "/sites/1", nil, nil).Body.String(); strings.Contains(body, second) {
 		t.Error("viewer: another team's site is named on the page")
 	}

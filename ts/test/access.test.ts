@@ -228,8 +228,8 @@ describe("a viewer", () => {
     for (const shown of [w.one.publicId, "script.js", '<a href="/sites/1/setup"', '<a href="#tracking" class="cur">Tracking code</a>', "Ingest key"]) expect(own, shown).toContain(shown);
     // Who else has the site is not a manager's to see or change.
     for (const hidden of [w.two.publicId, 'id="people"', "#people", "/setup/people", 'href="/settings', '<a href="/sites/2/setup"']) expect(own, hidden).not.toContain(hidden);
-    // From its setup page, the other site is reached at the part of it this person has.
-    expect(own).toContain('<a href="/sites/2">Docs</a>');
+    // The other site is not named on this one's pages.
+    expect(own).not.toContain("Docs");
   });
 });
 

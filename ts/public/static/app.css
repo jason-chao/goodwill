@@ -59,12 +59,10 @@ button{cursor:pointer}
 .pivot>*{flex:none;background:none;border:0;padding:0;color:var(--dim);text-decoration:none;text-transform:lowercase}
 .pivot>*:hover{color:var(--ink)}
 .pivot>[aria-current],.pivot>[aria-selected=true],.pivot>[aria-pressed=true]{color:var(--ink);font-weight:600}
-.pivot.sites{gap:32px;margin-top:12px}
-.pivot.sites>*{font-size:44px;font-weight:300;line-height:1.1;letter-spacing:-.02em;text-transform:none}
-.pivot.sites>[aria-current]{font-weight:300}
-.pivot.sites>:not([aria-current]){color:var(--faint)}
-.pivot.sites>:not([aria-current]):hover{color:var(--dim)}
-.pivot.sites .add{font-size:18px;color:var(--dim);text-transform:lowercase}
+.sitename{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 24px;margin-top:12px}
+.sitename h1{font-size:44px;font-weight:300;line-height:1.1;letter-spacing:-.02em;margin:0;overflow-wrap:anywhere;min-width:0}
+.sitename a{font-size:18px;color:var(--dim);text-decoration:none;text-transform:lowercase}
+.sitename a:hover{color:var(--ink)}
 .domain{color:var(--dim);margin:4px 0 10px}
 .pivot.sub>*{font-size:20px;font-weight:300}
 .pivot.sub>[aria-current]{font-weight:400}
@@ -318,9 +316,9 @@ footer.foot .me{display:none}
   .pivot>*{padding:10px 0}
   .brand{padding:8px 0}
   main a:not(.btn):not(.tile):not(.name):not(.row):not(.props){display:inline-block;padding:10px 0}
-  .pivot.sites{gap:22px;margin-top:0}
-  .pivot.sites>*{font-size:32px;padding:3px 0}
-  .pivot.sites .add{padding:11px 0}
+  .sitename{margin-top:0}
+  .sitename h1{font-size:32px;padding:3px 0}
+  .sitename a{padding:11px 0}
   .huge{font-size:36px;margin:8px 0 10px}
   .pivot.sub>*{font-size:19px;padding:7px 0}
   .domain{margin:0 0 2px}
